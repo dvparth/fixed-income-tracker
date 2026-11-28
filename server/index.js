@@ -38,6 +38,7 @@ import { registerSystemRoutes } from './routes/system.js'
 import { createCoreServices } from './services/core.js'
 import { createRequestSchemas } from './services/schemas.js'
 import { createWorkbookServices } from './services/workbooks.js'
+import { generateInterestEvents } from '../src/features/deposits/depositModel.js'
 import {
   Deposit,
   MasterData,
@@ -48,7 +49,9 @@ import {
   YieldflowUser,
 } from './models/index.js'
 
-dotenv.config()
+if (process.env.SERVER_DISABLE_START !== 'true') {
+  dotenv.config()
+}
 
 const app = express()
 const PORT = Number(process.env.SERVER_PORT || 4000)
@@ -202,6 +205,7 @@ const coreServices = createCoreServices({
   normalizedCookieSameSite,
   rateLimit,
   sessionSecret,
+  generateInterestEvents,
   z,
 })
 const {
@@ -209,8 +213,11 @@ const {
   csrfOriginProtection,
   loadSessionUser,
   requestIdMiddleware,
+  validateAndNormalizeImportRows,
 } = coreServices
 const normalizeImportDate = coreServices.normalizeImportDate
+const resolveCashSourceEvent = coreServices.resolveCashSourceEvent
+const validatePortfolioCashIntegrity = coreServices.validatePortfolioCashIntegrity
 
 if (parseBooleanEnv(process.env.SERVER_TRUST_PROXY, false)) {
   app.set('trust proxy', 1)
@@ -289,11 +296,12 @@ const workbookServices = createWorkbookServices({
   SUPPORTED_BACKUP_WORKBOOK_VERSIONS,
   canonicalizeDepositAgainstMasterData: coreServices.canonicalizeDepositAgainstMasterData,
   createMasterId: coreServices.createMasterId,
-  depositWriteBodySchema: coreServices.depositWriteBodySchema,
+  depositWriteBodySchemaBase: coreServices.depositWriteBodySchemaBase,
   normalizeDepositDoc: coreServices.normalizeDepositDoc,
   normalizeMasterData,
   normalizeText: coreServices.normalizeText,
   salarySavingBackupSchema: coreServices.salarySavingBackupSchema,
+  validatePortfolioCashIntegrity: coreServices.validatePortfolioCashIntegrity,
 })
 const {
   buildBackupWorkbookBuffer,
@@ -398,5 +406,8 @@ export {
   parseBackupWorkbook,
   parseImportWorkbook,
   validateBackupSnapshot,
+  validateAndNormalizeImportRows,
+  resolveCashSourceEvent,
+  validatePortfolioCashIntegrity,
 }
 export default app

@@ -1,525 +1,353 @@
-# YieldFlow / Fixed Income Tracker - Comprehensive Technical and Domain Documentation
+# YieldFlow — Application and Developer Guide
 
-## 1. Product Intent
+This guide describes the implementation currently in this repository. Source code and tests remain authoritative; a documented behavior is not a promise that an external bank or tax authority follows the same rule.
 
-YieldFlow is a full-stack fixed-income portfolio tracker focused on investment lifecycle lineage. It tracks fixed deposits, SCSS-style instruments, bond-style instruments, recurring interest, maturity proceeds, and the reuse of those cashflows into later investments.
+- [API reference](./API_REFERENCE.md)
+- [Repository README and quick start](../README.md)
 
-The defining product goal is traceability: the app should answer not only "what investments do I hold?" but also "where did this investment's money come from, what cash is still available, and what tax impact is expected this financial year?"
+## 1. Product and MVP scope
 
-Core capabilities:
+YieldFlow records fixed-income investments and traces how proceeds are reused. It is intended for individuals tracking investments across owners and institutions; master-data owner names are portfolio labels, not separate login accounts.
 
-- track owner-wise fixed-income investments,
-- model maturity and periodic interest as reusable cash events,
-- allocate later investments against prior cash events,
-- estimate owner-wise financial-year interest and tax,
-- show FY gross interest receipts separately from taxable interest estimates,
-- manage owner/institution/branch/instrument master data,
-- provide Google sign-in and owner-scoped portfolio access,
-- support read-only portfolio sharing,
-- track monthly salary investment targets and their allocation to investments,
-- model prorated first and final interest periods for quarterly payout products,
-- import investments from Excel,
-- export admin workbooks,
-- back up and restore complete portfolio snapshots,
-- expose a public read-only demo portfolio when enabled.
+Implemented workflows include investment entry/editing and lifecycle tracking; recurring interest and maturity cashflow views; reinvestment allocations and external settlements; separate monthly salary-savings tracking; owner/institution/instrument master data; owner-wise tax estimates; read-only portfolio sharing; `.xlsx` import; portfolio backup/restore; and an optional public demo.
 
-## 2. High-Level Architecture
+Instrument types are configurable labels (for example, FD, SCSS, or bond). The app does not implement a separate bank-specific calculation engine for every label. It does not connect to banks, verify actual bank credits, initiate payments, file taxes, or provide a family workspace. The reservation ledger is deferred: event consumption remains in embedded investment records and is checked in application code.
 
-### 2.1 Frontend
+## 2. Architecture
 
-- React 19 + Vite single-page app.
-- Main shell: `src/App.jsx`.
-- Feature modules under `src/features/*`.
-- Internal tab/view state is used instead of React Router for the authenticated app.
-- Static legal/demo routes are handled in app-level view logic.
-- API calls go through `/api/*` locally with Vite proxy support, or through `VITE_API_BASE_URL` for deployed cross-origin APIs.
+```mermaid
+flowchart LR
+  Browser["React SPA (Vite)"]
+  API["Express 5 API"]
+  DB[("MongoDB")]
+  GoogleID["Google Identity Services"]
+  GoogleToken["Google tokeninfo endpoint"]
+  Drive["Google Drive API"]
 
-### 2.2 Backend
-
-- Express 5 API in `server/index.js`.
-- MongoDB persistence through Mongoose.
-- Route validation through Zod.
-- File upload handling through Multer memory storage.
-- Workbook parsing and generation through `xlsx`.
-- Security middleware includes Helmet, CORS allowlist, cookie sessions, CSRF-style Origin/Referer checks, and route-specific rate limits.
-
-### 2.3 Shared Domain Modules
-
-Shared code is imported by both frontend and backend where useful:
-
-- `shared/fyTaxEngine.js`: daily accrual, financial-year clipping, owner-wise tax estimates.
-- `shared/masterData.js`: master-data normalization, owner aliases, tax slab metadata.
-- `shared/investmentImport.js`: import workbook sheet and column contract.
-- `shared/demoPortfolio.js`: public demo snapshot and default demo owner id.
-- `shared/systemBackup.js`: backup workbook sheet/version contract, including salary savings.
-
-## 3. Data Model
-
-### 3.1 MongoDB Collections
-
-- `investments`
-- `masterData`
-- `users`
-- `sessions`
-- `portfolioShares`
-- `auditLogs`
-- `salarySavings`
-
-### 3.2 Investment Record
-
-Investments are stored in the `investments` collection. The Mongoose schema uses `strict: false` to keep import and migration flexible, but API writes are constrained by Zod schemas.
-
-Important fields include:
-
-- identity and metadata: `id`, `srNo`, `notes`, timestamps,
-- ownership: `ownerUserId`, `createdByUserId`, `updatedByUserId`,
-- parties: `holderName`, `fundingSource`, `bankName`, `branchCity`,
-- instrument: `instrumentType`, `calculationFrequency`, `payoutMode`, `yearlyPayoutMonthDay`,
-- payout schedule details: `interestPayoutSchedule`, `interestPayoutOverrides`,
-- dates and tenure: `investmentDate`, `maturityDate`, `tenureYears`, `tenureMonths`, `tenureDays`,
-- amounts: `principalAmount`, `interestRate`, `maturityBeforeTax`, `maturityAfterTax`, `totalInterestEarned`, `tdsPercent`, `tdsAmount`,
-- periodic interest: `interestPayoutBeforeTds`, `interestPayoutAfterTds`,
-- lifecycle: `status`, `isDeleted`, `deletedAt`,
-- lineage: `allocations[]`, `cashSettlements[]`.
-
-### 3.3 Funding Event IDs
-
-The app uses stable string IDs for cash events:
-
-- maturity proceeds: `maturity:<depositId>`
-- periodic interest: `interest:<depositId>:<yyyy-mm-dd>`
-
-Investment `allocations[]` point to those event IDs. This lets the app show reinvestment lineage, compute remaining allocable cash, and block unsafe archive operations when a deposit still funds later investments.
-
-### 3.4 Master Data
-
-Master data is owner-scoped and stored in `masterData`:
-
-- owners, including aliases, owner type, and tax slab rate,
-- institutions,
-- branches under institutions,
-- instrument types.
-
-Master data provides controlled vocabulary and canonical labels. Server update logic prevents deleting referenced master values, computes rename maps, propagates renames to existing investments, and reconciles deposit fields after updates.
-
-### 3.5 Users, Sessions, Shares, and Audit Logs
-
-- `users`: Google identity, email, display name, photo URL, system role.
-- `sessions`: hashed session token, user id, expiry, last seen timestamp.
-- `portfolioShares`: owner-to-guest read-only access records.
-- `auditLogs`: actor, target, action, before/after details where useful, and metadata for high-risk operations.
-
-### 3.6 Salary Savings
-
-Monthly salary savings are stored separately from investments in the `salarySavings` collection. Each record is scoped to a portfolio owner and has a `salaryMonth` (`YYYY-MM`) and positive target `amount`. A unique owner/month index allows at most one record per month.
-
-Each record can include:
-
-- `investmentAllocations[]`: investment ID and amount links representing salary funds assigned to investments,
-- `unavailable[]`: amounts that could not be invested, with a reason,
-- optional notes and create/update actor metadata.
-
-The API derives current invested, historical, unavailable, and to-be-invested amounts from these entries. Links to closed investments remain as history and do not count toward current invested totals or the monthly target. A renewal creates a successor investment with a `parentInvestmentId`; the renewal dialog lets users assign any portion of each parent-linked salary source to that successor. The renewal, parent closure, and new salary links are committed in one transaction. Any unassigned portion returns to the salary month's to-be-invested balance. Salary links are separate from maturity/interest cash-event allocations. Archiving or permanently deleting an investment is blocked while salary links remain.
-
-## 4. Authentication and Authorization
-
-### 4.1 Login
-
-The frontend uses Google Identity Services. It sends the credential token to `POST /api/auth/google`; the server validates the token audience against `SERVER_GOOGLE_CLIENT_ID`, upserts the user, creates a session record, and writes a session cookie.
-
-### 4.2 Session Model
-
-- Cookie name defaults to `yieldflow_session` and is configurable with `SERVER_SESSION_COOKIE_NAME`.
-- Session lifetime is controlled by `SERVER_SESSION_TTL_DAYS`.
-- Raw session tokens are not stored; token hashes are persisted in MongoDB.
-- Client-side inactivity warning/timeout behavior is configured by `VITE_SESSION_WARNING_MINUTES`, `VITE_SESSION_TIMEOUT_MINUTES`, and `VITE_SESSION_ACTIVITY_THROTTLE_SECONDS`.
-
-### 4.3 Authorization Layers
-
-The backend uses layered middleware:
-
-- `requireAuth`: authenticated session required.
-- `requireUserRole`: regular signed-in user required.
-- `resolvePortfolioContext`: determines whether the request targets the user's own portfolio or a shared portfolio.
-- `requirePortfolioWriteAccess`: owner-only write access.
-- `requireAdmin`: admin-only operations.
-
-Admin status is resolved from the stored `systemRole` or membership in `SERVER_ADMIN_EMAILS`.
-
-## 5. API Surface
-
-### 5.1 Health
-
-- `GET /api/health`: public minimal service status.
-- `GET /api/health/details`: detailed diagnostics, available to an admin session or a valid `SERVER_HEALTH_DETAIL_TOKEN`.
-
-### 5.2 Demo
-
-- `GET /api/demo/portfolio`: public demo snapshot containing investments, master data, and read-only salary savings.
-- `GET /api/demo/tax-estimation?fy=<yyyy-yy>`: public demo tax estimate.
-
-Demo endpoints are hidden unless `SERVER_DEMO_ENABLED=true`. They use `SERVER_DEMO_OWNER_ID` and their own rate limit.
-
-### 5.3 Auth
-
-- `GET /api/auth/session`: current session and accessible portfolios.
-- `POST /api/auth/google`: Google credential login.
-- `POST /api/auth/logout`: session logout.
-
-### 5.4 Sharing
-
-- `GET /api/shares`: list outgoing shares and incoming shared portfolios.
-- `POST /api/shares`: grant read access by guest email.
-- `DELETE /api/shares/:id`: revoke share.
-
-### 5.5 Investments
-
-- `GET /api/deposits`: list owner-scoped investments, canonicalized against master data.
-- `POST /api/deposits`: create investment.
-- `PUT /api/deposits/:id`: update investment.
-- `POST /api/deposits/:id/renew`: close an investment and atomically create its successor, preserving the parent link and manually assigned salary sources.
-- `POST /api/deposits/:id/archive`: soft-delete with dependency checks.
-- `DELETE /api/deposits/:id`: admin-only hard delete with dependent funding-link cleanup.
-
-Owner scope is selected through `ownerUserId` query parameters when accessing shared or admin-relevant portfolios.
-
-Quarterly products may opt into the `prorated-boundaries-v1` interest schedule. In addition to regular quarterly events, the schedule generates a first-period payout from the investment date to the first later FY quarter end and a final-period payout from the last quarter end to maturity, when needed. Both are separate interest events; maturity proceeds remain a distinct principal event.
-
-### 5.6 Salary Savings
-
-- `GET /api/salary-savings?ownerUserId=<id>`: return owner-scoped records enriched with investment labels and derived totals. Read-only shared portfolio access is supported.
-- `POST /api/salary-savings?ownerUserId=<id>`: create a monthly target; requires portfolio write access.
-- `PUT /api/salary-savings/:id?ownerUserId=<id>`: update a target; requires portfolio write access.
-
-Writes validate the `YYYY-MM` month, positive target/line amounts, non-empty unavailability reasons, linked investment availability, and target/principal allocation limits. Creating a second record for the same owner/month returns a conflict. The interface filters records by selected April–March financial year, counts only open investments toward invested totals, and expands closed/superseded links as investment history.
-
-### 5.7 Master Data
-
-- `GET /api/master-data`: fetch owner-scoped master data.
-- `PUT /api/master-data`: update owner-scoped master data, validate reference safety, propagate renames, and reconcile investment labels.
-
-### 5.8 Tax Estimation
-
-- `GET /api/tax-estimation?fy=<yyyy-yy>`: owner-wise FY tax estimate for authenticated portfolio data.
-
-The API maps investments into the shared FY tax engine and uses owner tax slab metadata from master data.
-
-### 5.9 Import
-
-- `POST /api/investment-import?dryRun=true`: parse and validate an Excel workbook without writing.
-- `POST /api/investment-import?dryRun=false`: import valid investments and augment master data transactionally.
-
-The workbook contract is defined by `shared/investmentImport.js`.
-
-### 5.10 Admin Export
-
-- `GET /api/admin/export-data`: admin-only JSON payload used by frontend workbook export logic.
-
-### 5.11 Backup and Restore
-
-- `GET /api/data-backup/export`: owner-scoped XLSX backup.
-- `POST /api/data-backup/preview`: validate a backup workbook and return preview rows/issues.
-- `POST /api/data-backup/restore`: transactionally replace owner-scoped deposits, salary savings, and master data from a validated backup workbook.
-
-The backup workbook contract is defined by `shared/systemBackup.js`.
-
-## 6. Frontend Module Map
-
-### 6.1 `src/App.jsx`
-
-Responsibilities:
-
-- app bootstrap and session hydration,
-- authenticated/demo/legal view orchestration,
-- dashboard calculations, including FY gross interest receipt views for maturity interest and periodic interest payouts,
-- top-level state for deposits, master data, filters, active portfolio, and session timeout,
-- API calls and owner-scoped paths,
-- wiring child feature modules.
-- successful portfolio-action feedback for investment create/edit, renew, close, cash settlement, archive, and delete operations. Feedback is announced as a polite status message and can be dismissed; API failures continue to use the existing error banner or form-level error.
-
-The dashboard Owners panel groups non-deleted investments by holder and shows each holder's open-investment count and total principal. Selecting an owner filters dashboard metrics and cash-flow views for that holder; the owner cards remain visible for all holders. The bank/issuer breakdown is always shown and totals principal from open investments in the current dashboard scope, grouped by bank or issuer. With no owner selected, it summarizes the whole active portfolio.
-
-Dashboard presentation is implemented in `src/features/dashboard/DashboardView.jsx`, with dashboard state and derived collections in `src/features/dashboard/useDashboardModel.js`. The "Needs attention" panel links available maturity/interest cash, near-term maturities, and expected near-term interest payouts to their relevant review views.
-
-`src/features/dashboard/dashboardModel.js` contains dashboard aggregations, including issuer grouping. The issuer aggregation excludes investments that are not open, groups blank issuer names under "Unknown issuer", and sorts by principal descending with issuer name as a tie-breaker.
-
-### 6.2 Deposits
-
-- `src/features/deposits/DepositsView.jsx`: coordinates grouped investment list and selected-investment detail behavior, filters, cash summaries, and investment actions.
-- `src/features/deposits/DepositListPanel.jsx`: grouped investment list, status sections, and list filters.
-- `src/features/deposits/DepositDetailPanel.jsx`: investment detail, lifecycle actions, cash activity, and cashflow timeline presentation.
-- `src/features/deposits/depositTimeline.js`: builds chronological investment, interest, reinvestment, settlement, and maturity/closure timeline entries.
-- `src/features/deposits/depositModel.js`: date, tenure, currency, TDS, allocation, interest-event, normalization, and request helpers.
-
-The detail view prioritizes principal, maturity or received date, payout schedule when applicable, interest rate, and the next actionable step. Cash activity (received, reinvested, upcoming, and available cash) and secondary terms, funding/notes, maturity usage, and the full interest schedule are disclosed in expandable sections. The timeline previews a small number of chronological cashflow events and can expand to show the full history. On mobile, supporting detail sections remain in the mobile accordion layout.
-
-### 6.3 Editor
-
-- `src/features/editor/DepositEditorView.jsx`: investment create/edit form, product behavior controls, periodic payout setup, funding allocation UI, derived summaries.
-- Salary funding is shown separately from maturity/interest cash funding. When editing an investment, the editor summarizes linked salary months and amounts, and distinguishes linked salary funds from the principal funded elsewhere.
-
-### 6.4 Salary Savings
-
-- `src/features/salary/SalarySavingsView.jsx`: monthly target create/edit form, investment links, unavailable-amount reasons, financial-year filtering, summary/record display, and accessible success/error feedback after save. Shared portfolios and demo mode are read-only.
-- `src/features/salary/salarySavingsModel.js`: April–March filtering and target/invested/unavailable/remaining and per-investment funding summaries.
-
-### 6.5 Master Data
-
-- `src/features/masters/MastersView.jsx`: owners, institutions, branches, instrument types, aliases, tax slab configuration, validation feedback.
-
-### 6.6 Tax
-
-- `src/features/tax/FyTaxView.jsx`: FY selector, owner summaries, taxable interest, estimated TDS, additional liability, confidence labels.
-
-### 6.7 Import
-
-- `src/features/import/BulkImportPanel.jsx`: upload, dry-run preview, error display, confirmed import.
-- `src/features/import/importTemplateWorkbook.js`: import template generator.
-
-### 6.8 Backup and Settings
-
-- `src/features/settings/BackupRestorePanel.jsx`: local backup download, Google Drive backup using `drive.file`, backup preview, restore confirmation.
-
-### 6.9 Sharing
-
-- `src/features/sharing/PortfolioAccessPanel.jsx`: create and revoke read-only shares.
-
-### 6.10 Admin
-
-- `src/features/admin/AdminView.jsx`: privileged export UI.
-- `src/features/admin/exportWorkbook.js`: workbook generation for admin export.
-
-### 6.11 Auth
-
-- `src/features/auth/AuthView.jsx`: Google sign-in UI.
-- `src/features/auth/googleIdentity.js`: Google script loading and access-token helpers for Drive backup.
-
-## 7. Financial-Year Tax Engine
-
-`shared/fyTaxEngine.js` is the central tax-estimation module.
-
-Important behavior:
-
-- Parses FY labels such as `2025-26`.
-- Builds daily interest accrual timelines.
-- Clips accrual to a selected FY.
-- Supports cumulative and periodic payout products.
-- Normalizes calculation frequency and payout frequency.
-- Uses quarterly compounding as the default for cumulative at-maturity products when needed.
-- Groups output owner-wise.
-- Applies owner tax slab rates from master data.
-- Estimates taxable interest, TDS at 10%, and additional tax liability above TDS.
-
-Output is an estimate. It depends on correct principal, dates, rate, payout mode, calculation frequency, and owner tax slab configuration.
-
-The dashboard deliberately separates this taxable-interest estimate from FY gross interest receipts. Taxable interest is accrual-oriented and may be spread across financial years. Gross interest receipts are schedule-oriented: they show interest before TDS in the selected FY, including full maturity interest for deposits maturing in that FY and periodic payout events dated inside that FY.
-
-### 7.1 Quarterly prorated payout schedule
-
-Quarterly payout dates follow the financial-year quarter ends (June 30, September 30, December 31, and March 31). Existing quarterly products retain their fixed per-event payout behavior unless the `prorated-boundaries-v1` schedule is selected.
-
-With that schedule enabled, the first period runs from the investment date to the first later quarter end, and the final period runs from the last quarter end to maturity if maturity does not coincide with that boundary. The calculated gross amount uses simple daily interest: principal × annual rate × elapsed days / 365, rounded to currency precision. The net suggestion uses the entered standard net-to-gross payout ratio when both are available; otherwise it applies the configured TDS percentage, defaulting to 10%. Optional `first` and `final` overrides can replace gross and/or net values with actual payout amounts. Regular full-quarter payouts continue to use the standard payout amounts, and maturity principal is still represented by the separate maturity event.
-
-## 8. Import and Backup Contracts
-
-### 8.1 Import Workbook
-
-`shared/investmentImport.js` defines:
-
-- sheet name: `Investments`,
-- required columns: holder, issuer, account/certificate number, instrument type, principal, investment date, maturity date, status,
-- optional columns for funding source, branch, payout mode, interest values, maturity values, interest payment date, and notes.
-
-The server validates workbook shape, normalizes dates/numbers/payout modes, validates periodic payout requirements, derives fields where possible, creates new master values when needed, and writes records in a transaction for confirmed imports.
-
-### 8.2 Backup Workbook
-
-`shared/systemBackup.js` defines the current backup version (`2`) and these sheets:
-
-- `Metadata`
-- `Owners`
-- `Institutions`
-- `Branches`
-- `InstrumentTypes`
-- `Deposits`
-- `Salary Savings`
-
-Deposit and salary savings rows carry a `Record Data` JSON column so the backup can preserve full payloads while still exposing readable summary columns, including payout overrides, parent investment lineage, funding links, and timestamps. Version 3 requires a recognized backup type/version, record counts for all sheets, and the `Salary Savings` sheet; parent investment references are validated before restore. Versions 1 and 2 remain supported. If a version 1 backup has no `Salary Savings` sheet, the destination's existing salary records are preserved only when their links validate against the restored investments. The preview identifies that compatibility behavior.
-
-The preview displays the backup source and restore destination. Restoring a backup from a different or unidentified source requires an explicit confirmation. Restore converts serialized record timestamps back to database dates and replaces the destination's investments, salary savings, and master data transactionally. User accounts, sessions, portfolio shares, and audit history are not included in portfolio backups.
-
-## 9. Security Controls
-
-### 9.1 Request Validation
-
-Sensitive routes use strict Zod schemas. Unknown fields are rejected before writes.
-
-### 9.2 CORS and Origin Checks
-
-- `SERVER_ALLOWED_ORIGINS` controls allowed browser origins.
-- Production startup fails if `SERVER_ALLOWED_ORIGINS` is empty.
-- `SERVER_CSRF_STRICT_ORIGIN=true` requires trusted Origin/Referer metadata for state-changing methods.
-
-### 9.3 Rate Limits
-
-Route classes have separate limits:
-
-- auth: `SERVER_AUTH_RATE_LIMIT_MAX`,
-- writes: `SERVER_WRITE_RATE_LIMIT_MAX`,
-- import: `SERVER_IMPORT_RATE_LIMIT_MAX`,
-- backup/restore: `SERVER_BACKUP_RESTORE_RATE_LIMIT_MAX`,
-- demo: `SERVER_DEMO_RATE_LIMIT_MAX`.
-
-All share `SERVER_RATE_LIMIT_WINDOW_MS`.
-
-### 9.4 Cookies and Deployment
-
-Cross-domain cookie auth requires:
-
-- `SERVER_COOKIE_SAME_SITE=none`,
-- `SERVER_COOKIE_SECURE=true`,
-- HTTPS,
-- frontend `VITE_API_BASE_URL` pointing to the API origin,
-- API `SERVER_ALLOWED_ORIGINS` including the frontend origin.
-
-Google sign-in defaults to popup mode. Redirect mode is available with
-`VITE_GOOGLE_SIGN_IN_UX_MODE=redirect`, but the backend callback URL, such as
-`http://localhost:4000/api/auth/google/redirect`, must be registered in the
-Google Cloud OAuth client's Authorized redirect URIs.
-
-### 9.5 Audit Logging
-
-High-risk and admin actions write audit records with actor, target, action, owner scope, and contextual metadata. Examples include delete, restore, export, master-data changes, and share changes.
-
-## 10. Environment Configuration
-
-Backend:
-
-- `SERVER_PORT`
-- `SERVER_MONGO_URI`
-- `SERVER_GOOGLE_CLIENT_ID`
-- `SERVER_ALLOWED_ORIGINS`
-- `SERVER_SESSION_SECRET`
-- `SERVER_ADMIN_EMAILS`
-- `SERVER_COOKIE_SAME_SITE`
-- `SERVER_COOKIE_SECURE`
-- `SERVER_SESSION_COOKIE_NAME`
-- `SERVER_SESSION_TTL_DAYS`
-- `SERVER_UPLOAD_MAX_MB`
-- `SERVER_BACKUP_PREVIEW_ROW_LIMIT`
-- `SERVER_CSRF_STRICT_ORIGIN`
-- `SERVER_TRUST_PROXY`
-- `SERVER_RATE_LIMIT_WINDOW_MS`
-- `SERVER_AUTH_RATE_LIMIT_MAX`
-- `SERVER_WRITE_RATE_LIMIT_MAX`
-- `SERVER_IMPORT_RATE_LIMIT_MAX`
-- `SERVER_BACKUP_RESTORE_RATE_LIMIT_MAX`
-- `SERVER_HEALTH_DETAIL_TOKEN`
-- `SERVER_DEMO_ENABLED`
-- `SERVER_DEMO_OWNER_ID`
-- `SERVER_DEMO_RATE_LIMIT_MAX`
-
-Frontend:
-
-- `VITE_GOOGLE_CLIENT_ID`
-- `VITE_API_BASE_URL`
-- `VITE_API_PROXY_TARGET`
-- `VITE_GOOGLE_IDENTITY_SCRIPT_URL`
-- `VITE_GOOGLE_SIGN_IN_UX_MODE`
-- `VITE_GOOGLE_ACCESS_TOKEN_REFRESH_SKEW_SECONDS`
-- `VITE_GOOGLE_DRIVE_SCOPE`
-- `VITE_GOOGLE_DRIVE_BACKUP_FOLDER_NAME`
-- `VITE_GOOGLE_DRIVE_API_PAGE_SIZE`
-- `VITE_DEFAULT_BACKUP_DESTINATION`
-- `VITE_SESSION_WARNING_MINUTES`
-- `VITE_SESSION_TIMEOUT_MINUTES`
-- `VITE_SESSION_ACTIVITY_THROTTLE_SECONDS`
-- `VITE_DASHBOARD_PREVIEW_LIMIT`
-- `VITE_DASHBOARD_UPCOMING_CASH_WINDOW_DAYS`
-- `VITE_DEPOSIT_MATURING_SOON_WINDOW_DAYS`
-- `VITE_DEPOSIT_GROUP_SECTION_LIMIT`
-
-## 11. Local Development
-
-Install dependencies:
-
-```powershell
-npm.cmd install
+  Browser -->|"JSON, multipart, cookie session"| API
+  API -->|"Mongoose models"| DB
+  Browser -->|"Google sign-in / Drive consent"| GoogleID
+  API -->|"Verify ID token and audience"| GoogleToken
+  Browser -->|"User-authorized file backup"| Drive
 ```
 
-Copy env:
+The browser is a React 19 single-page app. There is no React Router dependency; `src/App.jsx` coordinates session, active portfolio, and view state. Feature components and domain helpers live under `src/features/`. Shared tax, master-data, import, demo, and backup contracts are under `shared/`.
 
-```powershell
-Copy-Item .env.example .env
+The API starts in `server/index.js`, configures Express security and parsing middleware, constructs services/schemas, and registers route modules. Mongoose models are in `server/models/index.js`; route groups are in `server/routes/`; reusable validation, auth, access, cash-integrity, and audit helpers are in `server/services/`.
+
+Important modules:
+
+| Area | Responsibility |
+| --- | --- |
+| `src/features/deposits/` | Investment normalization, payout event generation, cash display, and event timeline |
+| `src/features/dashboard/` | Dashboard filters and derived portfolio/cash summaries |
+| `src/features/salary/` | Salary target attribution and summaries |
+| `src/features/settings/BackupRestorePanel.jsx` | Workbook export/restore UI and optional browser-to-Drive backup |
+| `server/services/schemas.js` | Zod request and backup schemas |
+| `server/services/core.js` | Session/auth middleware, portfolio access, import normalization, cash validation, and common helpers |
+| `server/services/workbooks.js` | ExcelJS parsing, workbook construction, and backup validation |
+| `shared/fyTaxEngine.js` | Daily accrual allocation and simplified tax estimate |
+| `shared/investmentImport.js`, `shared/systemBackup.js` | Workbook headers, sheet names, and supported backup versions |
+
+Request flow: the API loads the cookie session, applies request ID/security middleware, validates route input with Zod, resolves portfolio access when needed, performs the route operation, and serializes JSON or an `.xlsx` response. Validation errors commonly include `message`, `requestId`, and `issues`; unexpected errors are logged server-side and returned as a generic 500 response with a request ID. See the [API reference](./API_REFERENCE.md) for all implemented routes.
+
+### External integrations and dependencies
+
+- React/Vite render and bundle the frontend; Express handles the HTTP API.
+- Mongoose connects to MongoDB.
+- Zod validates request payloads and backup records.
+- ExcelJS reads and writes `.xlsx` workbooks; Multer holds uploads in memory, subject to `SERVER_UPLOAD_MAX_MB`.
+- Google Identity Services supplies sign-in credentials and browser OAuth tokens. The API checks sign-in ID tokens with Google's tokeninfo endpoint. The browser uses the Google Drive API only when the user chooses Drive backup.
+- Helmet, CORS, and express-rate-limit provide HTTP security headers, origin policy, and route-class limits.
+
+There is no bank API, payment processor, scheduled job, message queue, or automatic backup service in the repository.
+
+## 3. Developer setup and configuration
+
+### Prerequisites
+
+- Node.js meeting the installed Vite 8 engine requirement: `^20.19.0` or `>=22.12.0`. `package.json` does not declare its own `engines` range.
+- npm.
+- MongoDB. Renewal, committed workbook import, and backup restore use transactions; configure MongoDB as a replica set or sharded cluster for those workflows. A standalone local server may allow ordinary reads/writes but not those transactional operations.
+- A Google OAuth web client ID. Configure the local frontend origin `http://localhost:5173`; add the backend redirect URI only when using redirect sign-in.
+
+### Local run
+
+```sh
+npm install
 ```
 
-Run both frontend and backend:
+Copy the safe example template to `.env` (`Copy-Item .env.example .env` in PowerShell, or `cp .env.example .env` in a POSIX shell). Set at least:
 
-```powershell
-npm.cmd run dev
+- `SERVER_MONGO_URI` to the development database.
+- `SERVER_GOOGLE_CLIENT_ID` to the Google web client ID.
+- `SERVER_SESSION_SECRET` to a long, private random value.
+- `SERVER_ALLOWED_ORIGINS=http://localhost:5173`.
+- `VITE_GOOGLE_CLIENT_ID` to the same public Google web client ID.
+
+Then run:
+
+```sh
+npm run dev
 ```
 
-Useful scripts:
+Vite runs on its default local port (5173) and proxies `/api` to the target in `VITE_API_PROXY_TARGET` (4000 in the example). The API listens on `SERVER_PORT` (4000 in the example) and connects to MongoDB at startup. `npm run client` and `npm run server` run one side separately.
 
-- `npm.cmd run client`
-- `npm.cmd run server`
-- `npm.cmd run build`
-- `npm.cmd run lint`
-- `npm.cmd test`
-- `npm.cmd run seed:demo`
-- `npm.cmd run preview`
+Popup sign-in is the default. For `VITE_GOOGLE_SIGN_IN_UX_MODE=redirect`, register the API callback `/api/auth/google/redirect` as an authorized redirect URI. For local development that is `http://localhost:4000/api/auth/google/redirect`.
 
-## 12. Testing Inventory
+### Environment variables
 
-Current tests:
+The complete safe template is [`../.env.example`](../.env.example). Never commit real credentials. Every `VITE_` value is public build-time configuration and must not contain a secret.
 
-- `tests/dashboardModel.test.js`: active investment issuer grouping, principal totals, unknown issuers, and sorting.
-- `tests/demoMode.test.js`: demo seed/data isolation, demo tax endpoint, rate limiting, and endpoint availability.
-- `tests/fyTaxEngine.test.js`: FY parsing, daily accrual, compounding, payout behavior, cross-FY reconciliation.
-- `tests/interestPayoutSchedule.test.js`: prorated first/final quarterly payouts, overrides, default TDS, editing compatibility, and legacy schedule behavior.
-- `tests/salarySavings.test.js`: financial-year filtering, summaries, investment funding links, backup validation, salary API validation, and investment dependency checks.
-- `tests/securityMiddleware.test.js`: health privacy, production origin checks, strict schema rejection, auth rate limiting, and startup guardrails.
+| Variable | Use and default |
+| --- | --- |
+| `SERVER_PORT` | API listen port; defaults to `4000`. |
+| `SERVER_MONGO_URI` | Required MongoDB connection string. |
+| `SERVER_GOOGLE_CLIENT_ID` | Required Google ID-token audience. |
+| `SERVER_SESSION_SECRET` | Required secret used to hash session tokens. |
+| `SERVER_ALLOWED_ORIGINS` | Comma-separated browser origins; required in production. |
+| `SERVER_ADMIN_EMAILS` | Comma-separated emails assigned admin role at Google sign-in. |
+| `SERVER_COOKIE_SAME_SITE` | Cookie policy; defaults to `lax` (recognized effective values are `lax`, `strict`, and `none`). |
+| `SERVER_COOKIE_SECURE` | Cookie Secure flag; inferred from production if unset. `none` requires HTTPS/Secure in browsers. |
+| `SERVER_SESSION_COOKIE_NAME` | Session cookie name; defaults to `yieldflow_session`. |
+| `SERVER_SESSION_TTL_DAYS` | Session lifetime; defaults to 30 days. |
+| `SERVER_UPLOAD_MAX_MB` | In-memory upload limit; defaults to 5 MB. |
+| `SERVER_BACKUP_PREVIEW_ROW_LIMIT` | Backup preview row limit; defaults to 8. |
+| `SERVER_CSRF_STRICT_ORIGIN` | Enforces Origin/Referer checks on writes; defaults to `true`. |
+| `SERVER_TRUST_PROXY` | Trust one proxy hop when `true`; set only when deployment topology requires it. |
+| `SERVER_RATE_LIMIT_WINDOW_MS` | Shared rate-limit window; defaults to 900000 ms. |
+| `SERVER_AUTH_RATE_LIMIT_MAX` | Auth requests per window; defaults to 20. |
+| `SERVER_WRITE_RATE_LIMIT_MAX` | General writes per window; defaults to 120. |
+| `SERVER_IMPORT_RATE_LIMIT_MAX` | Import/backup-preview requests per window; defaults to 10. |
+| `SERVER_BACKUP_RESTORE_RATE_LIMIT_MAX` | Backup restore/permanent-delete requests per window; defaults to 5. |
+| `SERVER_HEALTH_DETAIL_TOKEN` | Optional token for detailed health; also accepted as `X-Health-Token` or `token` query. |
+| `SERVER_DEMO_ENABLED` | Demo availability; defaults to enabled outside production and disabled in production. |
+| `SERVER_DEMO_OWNER_ID` | Demo data owner key; defaults to the shared demo constant. |
+| `SERVER_DEMO_RATE_LIMIT_MAX` | Demo request limit; defaults to 120 per shared window. |
+| `NODE_ENV` | Runtime environment. `production` enables production origin/startup behavior; tests set `test`. |
+| `SERVER_DISABLE_START` | Internal test-harness switch that suppresses server startup and dotenv loading; not normally set by operators. |
+| `VITE_GOOGLE_CLIENT_ID` | Public Google client ID used by browser identity and Drive flows. |
+| `VITE_API_BASE_URL` | Optional absolute API origin for deployed cross-origin frontend/API. Blank uses relative `/api`. |
+| `VITE_API_PROXY_TARGET` | Vite development proxy target; example is `http://localhost:4000`. |
+| `VITE_GOOGLE_IDENTITY_SCRIPT_URL` | Google Identity script URL; defaults to Google's client script. |
+| `VITE_GOOGLE_SIGN_IN_UX_MODE` | `popup` by default; `redirect` selects redirect sign-in. |
+| `VITE_GOOGLE_ACCESS_TOKEN_REFRESH_SKEW_SECONDS` | Refresh access tokens this many seconds early; defaults to 60. |
+| `VITE_GOOGLE_DRIVE_SCOPE` | Drive authorization scope; defaults to `drive.file`. |
+| `VITE_GOOGLE_DRIVE_BACKUP_FOLDER_NAME` | App-managed Drive folder name; defaults to `YieldFlow Backups`. |
+| `VITE_GOOGLE_DRIVE_API_PAGE_SIZE` | Drive search page size; defaults to 10. |
+| `VITE_DEFAULT_BACKUP_DESTINATION` | Initial backup destination selection; defaults to `local`. |
+| `VITE_SESSION_WARNING_MINUTES` | Client inactivity warning; defaults to 55 minutes. |
+| `VITE_SESSION_TIMEOUT_MINUTES` | Client inactivity timeout; defaults to 60 minutes. |
+| `VITE_SESSION_ACTIVITY_THROTTLE_SECONDS` | Client activity update throttle; defaults to 15 seconds. |
+| `VITE_DASHBOARD_PREVIEW_LIMIT` | Dashboard preview count; defaults to 3. |
+| `VITE_DASHBOARD_UPCOMING_CASH_WINDOW_DAYS` | Upcoming cash horizon; defaults to 30 days. |
+| `VITE_DEPOSIT_MATURING_SOON_WINDOW_DAYS` | Maturing-soon horizon; defaults to 45 days. |
+| `VITE_DEPOSIT_GROUP_SECTION_LIMIT` | Deposit group section limit; used by the deposit list. |
 
-Recommended future coverage:
+`dotenv` loads `.env` for the API unless `SERVER_DISABLE_START=true` (test harness use). The Vite variables are read at build time, not by the API process. The `.env.example` contains local defaults and placeholders, not production credentials.
 
-- auth login/session lifecycle with mocked Google verification,
-- owner vs shared read-only permissions,
-- investment create/update/archive dependency graph,
-- hard delete funding-link cleanup,
-- master rename propagation,
-- import dry-run and commit transactions,
-- backup preview/restore rollback behavior,
-- frontend smoke tests for main mobile workflows.
+### Common setup problems
 
-## 13. Known Trade-Offs and Maintenance Notes
+| Symptom | Check |
+| --- | --- |
+| API exits immediately with a missing configuration error | Confirm `.env` exists at the repository root and contains `SERVER_MONGO_URI`, `SERVER_GOOGLE_CLIENT_ID`, and `SERVER_SESSION_SECRET`. |
+| API starts but MongoDB is unreachable | Check the URI, network access, and database availability. Transaction workflows also require a replica set or sharded deployment. |
+| Google sign-in fails | Ensure the same web client ID is configured for server and Vite, the frontend origin is authorized, and the token belongs to that client. For redirect mode, register the backend callback URI. |
+| Browser reports a CORS/origin error | Add the exact frontend origin (scheme, host, and port) to `SERVER_ALLOWED_ORIGINS`; in production the API will not start with an empty list. |
+| Renewal/import/restore fails with transaction errors | Use a MongoDB topology that supports transactions; successful API startup alone does not establish that transactions are available. |
+| Workbook upload is rejected for size | Check `SERVER_UPLOAD_MAX_MB` and stay within the configured Multer limit. |
+| Detailed health returns 404 | Use an admin session or configure and supply `SERVER_HEALTH_DETAIL_TOKEN`; other callers intentionally see a hidden route. |
+| Google Drive backup is unavailable | Configure the public `VITE_GOOGLE_CLIENT_ID`, ensure the browser can load Google Identity Services, and complete the requested Drive authorization. Local download does not require Drive access. |
 
-1. `src/App.jsx` is a large state and orchestration file. Future work should extract dashboard calculations, session handling, API hooks, and portfolio state into smaller modules as behavior stabilizes.
+## 4. Data model and persistence
 
-2. `server/index.js` currently contains models, middleware, schemas, helpers, and routes in one file. This makes tracing easy but increases maintenance pressure. Good extraction candidates are auth, audit, deposits, master data, import, backup, sharing, and security middleware.
+`server/models/index.js` defines these MongoDB collections:
 
-3. The investment schema is flexible by design. The real contract is the Zod write schema plus shared normalization helpers. Any new persisted field should be added to validation, backup, import/export if applicable, and tests.
+| Collection | Main fields / declared constraints |
+| --- | --- |
+| `investments` (`Deposit`) | Flexible (`strict:false`) investment documents; `id` is required, unique, and indexed. Mongoose timestamps are enabled. No owner index is declared in this schema. The API owns `ownerUserId` and actor fields. |
+| `salarySavings` (`SalarySaving`) | `id`, `ownerUserId`, `salaryMonth`, positive-at-API `amount`, embedded `unavailable[]`, embedded `investmentAllocations[]`, notes and actor fields. `id` and `ownerUserId` are indexed; unique `(ownerUserId, salaryMonth)` index; timestamps enabled. |
+| `masterData` (`MasterData`) | One document per portfolio owner with `owners[]`, `institutions[]` and `instrumentTypes[]`. Unique/indexed `ownerUserId`. |
+| `users` (`YieldflowUser`) | Google subject, verified email, display name, photo, `systemRole`, and last login. Google subject and email are unique/indexed; `systemRole` is indexed. |
+| `sessions` (`YieldflowSession`) | Unique hashed token, indexed user ID and expiry, and last-seen time. Expiry is checked when a session is used; there is no declared TTL index. |
+| `portfolioShares` (`PortfolioShare`) | Indexed owner ID, guest ID/email, and status; permission and status fields. Unique `(ownerUserId, guestUserId)` index. |
+| `auditLogs` (`YieldflowAuditLog`) | Indexed actor, action, and target-owner fields; timestamps and mixed before/after/metadata values. No retention cleanup is implemented. |
 
-4. Interest/tax outputs are estimates and should be presented as such. Exact tax treatment can vary by product, owner, and jurisdictional changes.
+There is no separate cash-event or `CashEventReservation` collection. Do not treat computed events or embedded allocations as a ledger with transactional concurrency guarantees.
 
-5. Some UI strings currently contain mojibake/encoding artifacts such as `â€¢`. This should be fixed in a focused text cleanup pass so UI copy and docs remain readable.
+### Investment and relationship fields
 
-## 14. Suggested Documentation Derivatives
+Investment data includes identity (`id`, `srNo`), portfolio owner and actor IDs, holder/funding labels, institution/branch/account labels, configurable instrument type, rate and calculation/payout settings, principal and user-recorded maturity amounts, investment/maturity/closure dates, status, soft-delete flags, and notes. `tenureYears`, `tenureMonths`, `tenureDays`, `totalInterestEarned`, `tdsPercent`, and `tdsAmount` may be stored from UI/import normalization; they are not all independently authoritative. `allocations[]` and `cashSettlements[]` are embedded arrays:
 
-This document can later be split into:
+- `allocations[]`: `{ eventId, amount }` stored on the destination investment; `eventId` points to a source event.
+- `cashSettlements[]`: `{ eventId, amount, settledAt? }` stored on the source investment; represents proceeds settled outside the app.
+- `parentInvestmentId`: optional renewal lineage from a successor to its predecessor.
 
-- API reference with request/response examples,
-- data dictionary for investment/master/share/session/audit records,
-- security runbook and deployment checklist,
-- backup/restore operations playbook,
-- import workbook guide for users,
-- domain rules manual for payout, maturity, allocation, and tax assumptions,
-- QA test plan for manual and automated coverage.
+Event IDs are deterministic strings: `maturity:<investmentId>` and `interest:<investmentId>:<YYYY-MM-DD>`. No database foreign key enforces these relationships; API validation resolves them against same-owner investment records and generated payout events.
 
-## 15. Next-Step Recommendations
+Salary links are separate from cash-event allocations. A salary-savings month can contain unavailable funds and investment allocations; renewal can transfer a selected amount from a parent-linked salary month to a successor. Closed investment links remain historical. The monthly balance is derived from target minus unavailable/current investment amounts; it is not a separate stored cash balance.
 
-- Modularize backend route groups and middleware.
-- Extract frontend portfolio/session/dashboard hooks from `App.jsx`.
-- Add endpoint-level API documentation aligned with Zod schemas.
-- Add integration tests for auth, sharing, import, backup, and archive/delete safety.
-- Add audit retention cleanup and high-risk admin alerting.
-- Introduce first-class persisted cash-flow events if reporting needs outgrow computed events.
+`masterData.owners` contains display names, aliases, owner type, and tax slab metadata; it is not an identity or membership collection. `institutions` contain branches; instrument types are labels.
+
+### Ownership, deletion, and retention
+
+Portfolio records are scoped by `ownerUserId` and selected through an authenticated portfolio context. A share links a guest user to an owner portfolio with read permission; it does not create a workspace or change ownership.
+
+Archiving sets `isDeleted` and `deletedAt` rather than removing the document. Archive is blocked while salary links or non-archived child investments with funding allocations exist. Admin permanent deletion first blocks if salary links exist, removes child cash allocations referring to the deleted source, then deletes the source. These cleanup writes are not wrapped in one transaction. Logout deletes its session; expired sessions are removed when accessed. No user/account deletion, audit retention job, or general database cleanup job is implemented.
+
+## 5. Core workflows and transaction boundaries
+
+### Investment lifecycle and cash funding
+
+1. The UI collects investment details and user-entered actual maturity/payout amounts.
+2. The API validates the request, assigns portfolio ownership from the authenticated context, and checks all resulting same-portfolio allocations and settlements.
+3. New and ordinary updated investments are written after validation; these write paths do not use a MongoDB transaction.
+4. A renewal request closes the parent, creates a child with `parentInvestmentId`, and optionally creates successor salary links inside a MongoDB transaction. The cash/salary pre-checks include reads before that transaction; the transaction does not provide a portfolio-wide cash lock.
+5. Cash events are computed from source investments and payout schedules. Available amount is the eligible event's net amount minus allocations and settlements. An allocation can be less than principal; the remainder is not automatically attributed to an event.
+
+Maturity event cash uses the recorded `maturityAfterTax`. A closed investment with `closureDate` uses that as the effective event date; otherwise the contractual maturity date is used. A periodic event is eligible only when its scheduled date is due and it can be regenerated from the source payout schedule. Settlement entries must be stored on the source investment. Combined allocations plus settlements may not exceed eligible net event cash, subject to a small floating-point tolerance.
+
+**Concurrency limitation:** these are application-level read/check/write validations. Create/update validation is not a database lock, and renewal's transaction does not make the pre-transaction capacity check serialize with every competing writer. Concurrent requests can race. The deferred reservation ledger is not active and must not be described as a current protection.
+
+### Import and backup
+
+Investment imports use an `.xlsx` workbook with the `Investments` sheet defined in `shared/investmentImport.js`. Required columns are `Holder`, `Bank or Issuer`, `Account or Certificate No`, `Instrument Type`, `Principal Amount`, `Investment Date`, `Maturity Date`, and `Status`. Dates and numeric values are normalized; dates must be valid and maturity cannot precede investment. Status must be Open or Closed; closed rows require amount received at maturity. Periodic payouts require an amount received each payout, and yearly-fixed mode requires an `MM-DD` interest payment date. Duplicate identities in the file or destination portfolio are rejected. Dry-run validation is the default. A confirmed import creates investments and updates master data in one MongoDB transaction.
+
+Portfolio backups are ExcelJS workbooks defined by `shared/systemBackup.js`. Current version is 3; versions 1, 2 and 3 are accepted. The workbook sheets are `Metadata`, `Owners`, `Institutions`, `Branches`, `InstrumentTypes`, `Deposits`, and `Salary Savings`. `Record Data` JSON columns preserve investment/salary payloads. Versions 2 and 3 require the salary sheet; version 1 without it may preserve existing destination salary entries if their links still validate. Preview and restore validate cash references using the authenticated destination owner, not an owner ID trusted from backup records. Cash-integrity errors block restore; questionable legacy financial values can remain warnings for compatibility.
+
+Restore replaces the destination owner's investments, salary savings and master data in a MongoDB transaction. It does not import users, sessions, shares, or audit history. If source portfolio identity does not match the destination (or is absent), restore requires explicit confirmation. The browser can download the workbook locally or, after user authorization, upload/update one managed Google Drive file. Drive credentials are not stored by the API.
+
+## 6. Financial and business logic
+
+### Recorded values versus calculated values
+
+Principal, interest rate, maturity-before-TDS, maturity-after-TDS, payout values, and actual settlements are entered/imported records; YieldFlow does not retrieve bank statements or independently establish that those values were paid. The UI derives tenure, TDS difference/percentage, and some interest summaries. For example, `tdsAmount` is `max(maturityBeforeTax - maturityAfterTax, 0)`, and `tdsPercent` divides that difference by `max(maturityBeforeTax - principal, 0)`. These are record-derived fields, not proof of tax withheld.
+
+The persisted Mongo investment schema is intentionally flexible. API schemas enforce finite numeric values, positive principal on create, required valid investment/maturity dates on create, nonnegative selected amounts, and net-not-greater-than-gross checks where both values are present. Partial updates may omit essential fields; the server merges with stored data and validates the complete principal/date set. Early closure dates must not precede the investment date.
+
+### Interest payouts and maturity
+
+Payout modes are `on-maturity`, `quarterly-fy`, and `yearly-fixed`. The selected mode controls generated dashboard/cash events; actual bank payout conventions remain product-specific.
+
+- `on-maturity`: no separate periodic interest events; maturity proceeds are represented by the entered post-TDS maturity amount if available.
+- `quarterly-fy`: standard events use FY quarter-end dates (March 31, June 30, September 30, December 31), strictly after investment date and before effective maturity/closure date. The regular event amount uses the entered standard gross/net payout values.
+- `yearly-fixed`: generates events on the configured `MM-DD` in each calendar year strictly between investment and effective maturity/closure, using the configured payout amounts. It does not prorate a first/final annual interval.
+- `prorated-boundaries-v1`: an optional quarterly schedule that calculates a first partial period to the first later FY quarter end and a final partial period from the last quarter end to effective maturity when needed. Gross suggestion is `principal × annual rate × elapsed days / 365`, rounded to two decimals. Net uses the entered standard net/gross ratio when both are positive; otherwise it applies the configured TDS percentage, defaulting to 10%. `first`/`final` overrides can replace gross and/or net for those boundary events.
+
+The UI's editable net payout can suggest a net value from gross and TDS when no net value has been entered. This suggestion is not evidence of an actual credit. Quarterly/yearly events are date-and-schedule based, while their standard amounts are user-entered; they are not generated from bank-specific compounding rules.
+
+Maturity cash event amount is `maturityAfterTax`; gross display may use `maturityBeforeTax`. For a closed investment with a closure date, the event date is closure date, not contractual maturity. Archive is separate from closure: archiving hides/deletes access logically and does not mean cash was received.
+
+Cash availability is computed as:
+
+```text
+available net cash = eligible event net amount - linked allocations - source settlements
+```
+
+Maturity sources are eligible on/after effective maturity/closure when a post-TDS amount exists. Interest sources must match a generated event and be due. Allocation and settlement consumption are aggregated together by event ID. The client also displays excess allocated amount as externally funded/top-up, but server validation still rejects total event consumption above the event's eligible net amount.
+
+### Tax estimation
+
+`shared/fyTaxEngine.js` estimates daily interest and clips it to the selected April–March financial year. It uses a 365-day divisor, includes both start and maturity dates in the daily loop, and uses calendar-day accrual. Compounding dates are generated from investment-date month anniversaries (with day-of-month capping); maturity itself is removed as a compounding date. Cumulative products support monthly, quarterly, or yearly compounding and default to quarterly when no supported compounding frequency is selected. Periodic payout products are treated as simple daily interest on original principal. Final tax-view amounts are rounded to whole currency units.
+
+The owner profile is matched by holder/owner display name or configured alias. Its numeric tax slab is applied as a simplified rate. Estimated TDS is always 10% of estimated interest; estimated additional liability is `max(estimated interest × configured slab − estimated TDS, 0)`. The calculation does not model complete Indian income-tax law, thresholds, other income, deductions, tax regime, exemptions, filing, or actual TDS deductions. Stored actual TDS values are not used as the tax engine's estimated-TDS amount. Non-positive principal/rate and zero-day-or-negative timelines produce insufficient-data output; a create request can accept same-day investment/maturity dates even though the tax engine will not estimate them. Do not represent these values as actual tax paid or a filing result.
+
+Closed cumulative products with a recorded gross maturity value may scale the modelled FY accruals to the recorded gross interest. The API omits investments with insufficient data and those outside the selected year. The API response echoes its selected FY in `fy`; `fy` query validation checks a nonempty string length, not a strict year-label format.
+
+**Schedule distinction:** dashboard interest payout events use calendar FY quarter ends and configured yearly fixed dates. Tax-engine `interestPaid` allocation uses investment-anchored monthly/quarterly/yearly boundaries. The selected taxable-interest estimate is accrued interest, not a sum of the dashboard's actual-date event schedule. Therefore payout schedule totals and tax-engine paid amounts need not match.
+
+## 7. Authentication, authorization, and security
+
+- Google Identity Services supplies an ID token. The API verifies it against the configured client ID and requires a verified email, then upserts the user and creates a random session whose hash is stored in MongoDB.
+- The session token is sent in an HttpOnly cookie; cookie name, SameSite, Secure, and expiry are configured by environment variables. The browser also applies its own inactivity warning/timeout.
+- `requireAuth` protects private APIs. `resolvePortfolioContext` permits the caller's own portfolio, active read shares, and admin-accessible portfolios. Shared guests are read-only. Portfolio writes require owner access or admin role. Sharing management is restricted to regular user role; admin-only operations use `requireAdmin`.
+- Admin role is assigned when a signed-in email is in `SERVER_ADMIN_EMAILS`; the stored role is also consulted.
+- Zod strict schemas reject unknown fields on sensitive inputs. Ownership and actor IDs are supplied by the server, not trusted from ordinary writes.
+- Helmet configures headers and a CSP. CORS uses `SERVER_ALLOWED_ORIGINS`; in production an empty allowlist prevents startup. With strict origin protection enabled, state-changing requests require an allowed Origin/Referer, except the Google redirect callback's special flow.
+- Auth, general writes, imports, backup restore, and demo use separate rate-limit classes. Limits share `SERVER_RATE_LIMIT_WINDOW_MS`.
+- `/api/health` is intentionally minimal. Detailed health requires admin access or the configured health token and is otherwise hidden with 404.
+- Google Drive backup is initiated by the signed-in user in the browser with the `drive.file` scope by default. Its temporary access token is cached in browser memory/session storage, not by the API. Keep access tokens out of logs and do not place secrets in `VITE_` variables.
+
+There is no family membership model. A share grants read-only portfolio access; it does not transfer ownership or grant write access.
+
+## 8. API and validation reference
+
+The complete endpoint inventory, query/body contracts, access controls, success shapes, and route side effects are in the [API reference](./API_REFERENCE.md). The routes are implemented in `server/routes/`; shared validation is in `server/services/schemas.js`.
+
+## 9. Testing and quality
+
+The project uses Node's built-in `node:test`, strict assertions, and Supertest for Express requests. Most API tests stub Mongoose methods; the backup sandbox verifies workbook paths without connecting to MongoDB. There is no browser automation or component-testing framework in the package scripts.
+
+| Test file | Main coverage |
+| --- | --- |
+| `tests/financialValidation.test.js` | Numeric/date validation, complete merged updates, and legacy write-schema compatibility |
+| `tests/salarySavings.test.js` | Cash event resolution/capacity, updates, renewals, salary calculations/API, workbook compatibility and restore transaction behavior |
+| `tests/backupSandbox.test.js` | Synthetic export/preview/restore, authenticated cash checks, no-database sandbox behavior |
+| `tests/fyTaxEngine.test.js` | FY clipping, simple/compound assumptions, cross-FY accrual and selected-year reconciliation |
+| `tests/interestPayoutSchedule.test.js` | Quarterly proration, overrides, and legacy schedule behavior |
+| `tests/depositTimeline.test.js` | Cashflow timeline ordering, closure labels, invalid date omission |
+| `tests/dashboardModel.test.js` | Issuer and upcoming-interest summaries |
+| `tests/demoMode.test.js` | Demo isolation, demo tax response, availability and rate limiting |
+| `tests/securityMiddleware.test.js` | Health privacy, origin/CSRF checks, auth rate limit, strict schema and startup guard |
+
+Commands:
+
+```sh
+npm test
+npm run lint
+npm run build
+node --test tests/fyTaxEngine.test.js
+```
+
+The `.xlsx` backup sandbox test that depends on an attached fixture may be skipped when that fixture is unavailable. Tests do not validate production OAuth credentials or connect to a production database.
+
+## 10. Deployment and operations
+
+`netlify.toml` configures a frontend build (`npm run build`), publishes `dist/`, and routes unknown paths to `index.html`. It does not deploy or proxy the Express API. No backend host, container, CI/CD workflow, or production topology is declared in this repository; deploy the API separately on a Node host and provide MongoDB/environment configuration there.
+
+For cross-origin frontend/API deployment:
+
+1. Build with `VITE_API_BASE_URL` set to the API origin.
+2. Configure API `SERVER_ALLOWED_ORIGINS` with the exact frontend origin.
+3. Use HTTPS and set `SERVER_COOKIE_SAME_SITE=none` and `SERVER_COOKIE_SECURE=true` when cross-site cookies are required.
+4. Set `SERVER_TRUST_PROXY=true` only when the API is behind a trusted proxy that supplies the expected forwarding information.
+5. Ensure the Mongo deployment supports transactions for renewal/import/restore.
+
+The API emits operational and request error logs to stdout/stderr with request IDs. There is no external log aggregation, alerting, metrics exporter, or audit cleanup task in the repository. Use `/api/health` for minimal service status and protect detailed health access. Portfolio backup export is user-triggered; it is not an automated database backup and excludes accounts, sessions, shares, and audit history.
+
+The `npm run seed:demo` script connects to the configured MongoDB, deletes existing investment documents for the configured demo owner, inserts the demo snapshot, and upserts that owner's master data. Do not point it at a production database containing demo-owner records.
+
+## 11. Maintenance and extension guide
+
+### Add an instrument label
+
+Use owner master data's instrument types; no code change is needed for a new label unless it requires new behavior. For new calculations or payout semantics, update the UI/domain model, tax mapping/engine if applicable, server validation/import normalization, backup compatibility as needed, and focused tests together. Do not assume all institutions/products share one convention.
+
+### Add or change an API
+
+Add the route to the responsible `server/routes/` module, use a strict schema from `server/services/schemas.js`, follow the established authentication/portfolio-context/write-access middleware order, and test ownership, validation, side effects, and transaction behavior. Add it to `docs/API_REFERENCE.md`. Keep admin export/share policies explicit.
+
+### Add persisted fields or collections
+
+The investment collection is flexible, but the API allowlist is not. Review Mongoose models, schemas/sanitizers, normalization, imports, backup parsing/serialization, admin exports, UI forms, and tests. Add indexes only when supported by a data-access/uniqueness requirement. No schema migration runner is present.
+
+### Change financial logic
+
+Keep actual recorded, derived, and estimated values distinct. Verify date boundaries, leap years, rounding, TDS assumptions, closure treatment, and event IDs. Add examples that test realistic outputs and cross-module behavior in `tests/fyTaxEngine.test.js`, `tests/interestPayoutSchedule.test.js`, `tests/salarySavings.test.js`, or adjacent focused suites. Update the financial limitations here and API/UI labels where outputs change.
+
+### Package and code conventions
+
+The codebase uses JavaScript ES modules, React JSX, and CSS. Runtime dependencies are Express, Mongoose, Zod, ExcelJS, Multer, CORS, Helmet, express-rate-limit, and dotenv; Vite/React and ESLint/test tools are development dependencies. Keep financial and ownership validation explicit, avoid trusting client owner IDs, and do not assume a read-check-write sequence is concurrency-safe.
+
+## 12. Known implementation limitations to retain visibly
+
+These are observed implementation constraints, not features to silently imply:
+
+1. **Cash races:** portfolio cash integrity is checked in application code. New/update routes are not transactional locks; renewal pre-checks also happen before its write transaction. Concurrent requests can exceed a cash source despite individual validation. The reservation ledger is deferred.
+2. **Tax simplification and schedule difference:** the engine estimates accrued interest with a fixed 10% estimated TDS and owner-configured rate. It does not implement full tax law; its payout-date model differs from dashboard payout schedules as described above.
+3. **Financial-year query format:** `fy` is only checked for non-empty length. The parser takes the numeric first segment and otherwise falls back to the current calendar year; malformed values are not rejected as a strict `YYYY-YY` format.
+4. **Renewal completeness:** renewal's nested investment objects use the general write schema. Unlike ordinary create, that schema does not require principal and investment/maturity dates; the route checks parent/successor identity and other renewal rules but not the complete-create required-field refinements. The UI sends fuller records, but API-level completeness is not guaranteed.
+5. **Transaction availability:** renewal/import/restore depend on a MongoDB transaction-capable topology. Startup does not preflight transaction support.
+6. **Operational deployment:** only static Netlify frontend configuration is present; backend hosting and automated release/backup configuration are not defined here.
+
+No separate product-owner rules document was found in the repository. Where financial product conventions are not explicit in stored fields or code, confirm the rule with the product owner rather than generalizing it to every bank.

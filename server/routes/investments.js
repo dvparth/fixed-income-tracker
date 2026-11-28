@@ -5,7 +5,10 @@ export const registerInvestmentRoutes = (app, dependencies) => {
     backupRestoreRateLimiter,
     buildUpdateQuery,
     crypto,
-    depositWriteBodySchema,
+    depositCreateBodySchema,
+    depositCompleteUpdateBodySchema,
+    depositUpdateBodySchema,
+    mergeDepositUpdate,
     getArchiveDependents,
     idParamSchema,
     investmentRenewalBodySchema,
@@ -18,14 +21,42 @@ export const registerInvestmentRoutes = (app, dependencies) => {
     requirePortfolioWriteAccess,
     resolvePortfolioContext,
     sanitizeDepositWritePayload,
+    sanitizeDepositUpdatePayload,
     validateRequest,
+    validatePortfolioCashIntegrity,
     writeAdminAuditLog,
     writeRateLimiter
   } = dependencies
 
-  app.post('/api/deposits', writeRateLimiter, requireAuth, validateRequest(ownerScopedQuerySchema, 'query'), resolvePortfolioContext, requirePortfolioWriteAccess, validateRequest(depositWriteBodySchema), async (request, response) => {
+  app.post('/api/deposits', writeRateLimiter, requireAuth, validateRequest(ownerScopedQuerySchema, 'query'), resolvePortfolioContext, requirePortfolioWriteAccess, validateRequest(depositCreateBodySchema), async (request, response) => {
     const depositPayload = sanitizeDepositWritePayload(request.body)
     delete depositPayload.parentInvestmentId
+    if (!depositPayload.id) {
+      depositPayload.id = `fd-${crypto.randomUUID()}`
+    }
+    const existingDeposits = (
+      await Deposit.find({ ownerUserId: request.portfolioContext.ownerUserId }).lean()
+    ).map(normalizeDepositDoc)
+    const resultingDeposits = [
+      ...existingDeposits,
+      {
+        ...depositPayload,
+        id: depositPayload.id || `fd-${crypto.randomUUID()}`,
+        ownerUserId: request.portfolioContext.ownerUserId,
+      },
+    ]
+    const cashValidation = validatePortfolioCashIntegrity({
+      deposits: resultingDeposits,
+      ownerUserId: request.portfolioContext.ownerUserId,
+    })
+    if (!cashValidation.valid) {
+      response.status(400).json({
+        message: 'Cash allocation validation failed',
+        requestId: request.requestId,
+        issues: cashValidation.issues,
+      })
+      return
+    }
     const created = await Deposit.create({
       ...depositPayload,
       ownerUserId: request.portfolioContext.ownerUserId,
@@ -45,7 +76,7 @@ export const registerInvestmentRoutes = (app, dependencies) => {
     response.status(201).json(normalizeDepositDoc(created.toObject()))
   })
 
-  app.put('/api/deposits/:id', writeRateLimiter, requireAuth, validateRequest(idParamSchema, 'params'), validateRequest(ownerScopedQuerySchema, 'query'), resolvePortfolioContext, requirePortfolioWriteAccess, validateRequest(depositWriteBodySchema), async (request, response) => {
+  app.put('/api/deposits/:id', writeRateLimiter, requireAuth, validateRequest(idParamSchema, 'params'), validateRequest(ownerScopedQuerySchema, 'query'), resolvePortfolioContext, requirePortfolioWriteAccess, validateRequest(depositUpdateBodySchema), async (request, response) => {
     const existing = await Deposit.findOne(
       buildUpdateQuery(request.params.id, request.portfolioContext.ownerUserId),
     ).lean()
@@ -55,8 +86,82 @@ export const registerInvestmentRoutes = (app, dependencies) => {
       return
     }
 
-    const depositPayload = sanitizeDepositWritePayload(request.body)
-    depositPayload.parentInvestmentId = existing.parentInvestmentId || ''
+    if (
+      Object.prototype.hasOwnProperty.call(request.body, 'isDeleted') &&
+      Boolean(request.body.isDeleted) !== Boolean(existing.isDeleted)
+    ) {
+      response.status(400).json({
+        message: 'Archive status cannot be changed through an ordinary update.',
+        requestId: request.requestId,
+      })
+      return
+    }
+
+    if (
+      Object.prototype.hasOwnProperty.call(request.body, 'id') &&
+      String(request.body.id || '') !== String(existing.id || request.params.id)
+    ) {
+      response.status(400).json({
+        message: 'Investment ID cannot be changed.',
+        requestId: request.requestId,
+      })
+      return
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(request.body, 'parentInvestmentId') &&
+      String(request.body.parentInvestmentId || '') !== String(existing.parentInvestmentId || '')
+    ) {
+      response.status(400).json({
+        message: 'Parent investment lineage cannot be changed through an ordinary update.',
+        requestId: request.requestId,
+      })
+      return
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(request.body, 'srNo') &&
+      Number(request.body.srNo) !== Number(existing.srNo)
+    ) {
+      response.status(400).json({
+        message: 'Serial number cannot be changed through an ordinary update.',
+        requestId: request.requestId,
+      })
+      return
+    }
+
+    const depositPayload = sanitizeDepositUpdatePayload(request.body)
+    const completeInvestment = mergeDepositUpdate(existing, depositPayload)
+    const completeValidation = depositCompleteUpdateBodySchema.safeParse(completeInvestment)
+    if (!completeValidation.success) {
+      response.status(400).json({
+        message: 'Request validation failed',
+        requestId: request.requestId,
+        issues: completeValidation.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          message: issue.message,
+        })),
+      })
+      return
+    }
+    const portfolioDeposits = (
+      await Deposit.find({ ownerUserId: request.portfolioContext.ownerUserId }).lean()
+    ).map(normalizeDepositDoc)
+    const resultingPortfolio = portfolioDeposits.map((deposit) =>
+      String(deposit.id) === String(existing.id)
+        ? { ...deposit, ...depositPayload, id: existing.id, ownerUserId: request.portfolioContext.ownerUserId }
+        : deposit,
+    )
+    const cashValidation = validatePortfolioCashIntegrity({
+      deposits: resultingPortfolio,
+      ownerUserId: request.portfolioContext.ownerUserId,
+    })
+    if (!cashValidation.valid) {
+      response.status(400).json({
+        message: 'Cash allocation validation failed',
+        requestId: request.requestId,
+        issues: cashValidation.issues,
+      })
+      return
+    }
     const updated = await Deposit.findOneAndUpdate(
       buildUpdateQuery(request.params.id, request.portfolioContext.ownerUserId),
       {
@@ -129,6 +234,31 @@ export const registerInvestmentRoutes = (app, dependencies) => {
     const savings = await SalarySaving.find({ ownerUserId }).lean()
     const portfolioInvestments = await Deposit.find({ ownerUserId }).lean()
     const investmentById = new Map(portfolioInvestments.map((investment) => [investment.id, investment]))
+    const projectedRenewalPortfolio = portfolioInvestments
+      .map((deposit) => normalizeDepositDoc(deposit))
+      .map((deposit) =>
+        String(deposit.id) === String(parentInvestmentId)
+          ? { ...deposit, ...closedInvestment, ownerUserId, id: parentInvestmentId }
+          : deposit,
+      )
+    projectedRenewalPortfolio.push({
+      ...successorInvestment,
+      ownerUserId,
+      id: successorInvestment.id,
+      parentInvestmentId,
+    })
+    const renewalCashValidation = validatePortfolioCashIntegrity({
+      deposits: projectedRenewalPortfolio,
+      ownerUserId,
+    })
+    if (!renewalCashValidation.valid) {
+      response.status(400).json({
+        message: 'Cash allocation validation failed',
+        requestId: request.requestId,
+        issues: renewalCashValidation.issues,
+      })
+      return
+    }
     const linkedBySavingId = new Map()
     savings.forEach((saving) => {
       const linkedAmount = (saving.investmentAllocations || [])

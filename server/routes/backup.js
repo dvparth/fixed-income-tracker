@@ -81,7 +81,11 @@ export const registerBackupRoutes = (app, dependencies) => {
         const existingSalarySavings = parsed.salarySavingsSheetPresent
           ? []
           : await SalarySaving.find({ ownerUserId: request.portfolioContext.ownerUserId }).lean()
-        const validation = validateBackupSnapshot({ ...parsed, existingSalarySavings })
+        const validation = validateBackupSnapshot({
+          ...parsed,
+          existingSalarySavings,
+          authenticatedOwnerUserId: request.portfolioContext.ownerUserId,
+        })
         const destinationPortfolio = {
           label: request.portfolioContext.ownerDisplayName || 'portfolio',
           ownerUserId: request.portfolioContext.ownerUserId,
@@ -132,6 +136,7 @@ export const registerBackupRoutes = (app, dependencies) => {
         validation = validateBackupSnapshot({
           ...parsed,
           existingSalarySavings: parsed.salarySavingsSheetPresent ? [] : existingSalarySavings,
+          authenticatedOwnerUserId: request.portfolioContext.ownerUserId,
         })
       } catch (error) {
         response.status(400).json({

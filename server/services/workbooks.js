@@ -12,11 +12,12 @@ export const createWorkbookServices = (dependencies) => {
     SUPPORTED_BACKUP_WORKBOOK_VERSIONS,
     canonicalizeDepositAgainstMasterData,
     createMasterId,
-    depositWriteBodySchema,
+    depositWriteBodySchemaBase,
     normalizeDepositDoc,
     normalizeMasterData,
     normalizeText,
-    salarySavingBackupSchema
+    salarySavingBackupSchema,
+    validatePortfolioCashIntegrity
   } = dependencies
 
   const getWorksheetRows = (worksheet) => {
@@ -490,9 +491,11 @@ export const createWorkbookServices = (dependencies) => {
     salarySavingsSheetPresent = true,
     recordCounts,
     existingSalarySavings = [],
+    authenticatedOwnerUserId = '',
   }) => {
     const errors = []
     const rowErrors = []
+    const warnings = []
     const ownerNames = new Set((masterData.owners || []).map((owner) => normalizeText(owner.name)).filter(Boolean))
     const institutionNames = new Set(
       (masterData.institutions || []).map((institution) => normalizeText(institution.name)).filter(Boolean),
@@ -592,9 +595,15 @@ export const createWorkbookServices = (dependencies) => {
       const principalAmount = Number(payload?.principalAmount || entry.row?.Principal || 0)
       const allocations = Array.isArray(payload?.allocations) ? payload.allocations : []
       const cashSettlements = Array.isArray(payload?.cashSettlements) ? payload.cashSettlements : []
+      const maturityBeforeTax = Number(payload?.maturityBeforeTax ?? entry.row?.['Maturity Before TDS'] ?? 0)
+      const maturityAfterTax = Number(payload?.maturityAfterTax ?? entry.row?.['Maturity After TDS'] ?? 0)
+      const interestPayoutBeforeTds = Number(payload?.interestPayoutBeforeTds ?? 0)
+      const interestPayoutAfterTds = Number(payload?.interestPayoutAfterTds ?? 0)
+      const tdsPercent = Number(payload?.tdsPercent ?? 0)
+      const tdsAmount = Number(payload?.tdsAmount ?? 0)
 
       if (payload) {
-        const parsedPayload = depositWriteBodySchema.safeParse(payload)
+        const parsedPayload = depositWriteBodySchemaBase.safeParse(payload)
         if (!parsedPayload.success) {
           payloadErrors.push(
             `Investment record contains unsupported or invalid fields: ${parsedPayload.error.issues
@@ -658,6 +667,46 @@ export const createWorkbookServices = (dependencies) => {
 
       if (!Number.isFinite(principalAmount) || principalAmount <= 0) {
         payloadErrors.push('Principal must be a positive number.')
+      }
+
+      if (isValidBackupDate(investmentDate) &&
+          isValidBackupDate(maturityDate) &&
+          maturityDate < investmentDate) {
+        warnings.push(`Investment row ${entry.rowNumber}: maturity date precedes investment date.`)
+      }
+      if (isValidBackupDate(investmentDate) &&
+          isValidBackupDate(closureDate) &&
+          closureDate < investmentDate) {
+        warnings.push(`Investment row ${entry.rowNumber}: closure date precedes investment date.`)
+      }
+      if (typeof payload?.maturityBeforeTax === 'number' && maturityBeforeTax < 0) {
+        warnings.push(`Investment row ${entry.rowNumber}: maturity amount before TDS is negative.`)
+      }
+      if (typeof payload?.maturityAfterTax === 'number' && maturityAfterTax < 0) {
+        warnings.push(`Investment row ${entry.rowNumber}: maturity amount after TDS is negative.`)
+      }
+      if (typeof payload?.maturityBeforeTax === 'number' &&
+          typeof payload?.maturityAfterTax === 'number' &&
+          maturityAfterTax > maturityBeforeTax) {
+        warnings.push(`Investment row ${entry.rowNumber}: net maturity proceeds exceed gross maturity proceeds.`)
+      }
+      if (typeof payload?.interestPayoutBeforeTds === 'number' && interestPayoutBeforeTds < 0) {
+        warnings.push(`Investment row ${entry.rowNumber}: gross interest payout is negative.`)
+      }
+      if (typeof payload?.interestPayoutAfterTds === 'number' && interestPayoutAfterTds < 0) {
+        warnings.push(`Investment row ${entry.rowNumber}: net interest payout is negative.`)
+      }
+      if (typeof payload?.interestPayoutBeforeTds === 'number' &&
+          typeof payload?.interestPayoutAfterTds === 'number' &&
+          interestPayoutAfterTds > interestPayoutBeforeTds) {
+        warnings.push(`Investment row ${entry.rowNumber}: net interest payout exceeds gross interest payout.`)
+      }
+      if (typeof payload?.tdsAmount === 'number' && tdsAmount < 0) {
+        warnings.push(`Investment row ${entry.rowNumber}: TDS amount is negative.`)
+      }
+      if (typeof payload?.tdsPercent === 'number' &&
+          (!Number.isFinite(tdsPercent) || tdsPercent < 0 || tdsPercent > 100)) {
+        warnings.push(`Investment row ${entry.rowNumber}: TDS percentage is outside 0–100.`)
       }
 
       const invalidAllocations = allocations.some(
@@ -814,13 +863,45 @@ export const createWorkbookServices = (dependencies) => {
         .filter((entry) => entry.errors.length === 0 && entry.payload)
         .map((entry) => [entry.payload.id, entry.payload]),
     )
+    const hasCashReferences = parsedDeposits.some(({ payload }) =>
+      (Array.isArray(payload?.allocations) && payload.allocations.length > 0) ||
+      (Array.isArray(payload?.cashSettlements) && payload.cashSettlements.length > 0),
+    )
+    if (hasCashReferences) {
+      const authenticatedOwnerId = String(authenticatedOwnerUserId || '').trim()
+      if (!authenticatedOwnerId) {
+        errors.push(
+          'Cash-integrity validation requires an authenticated destination portfolio owner when cash references are present.',
+        )
+      } else if (typeof validatePortfolioCashIntegrity !== 'function') {
+        errors.push(
+          'Cash-integrity validation is unavailable; backups containing cash references cannot be restored safely.',
+        )
+      } else {
+        const cashValidationDeposits = Array.from(validDepositsById.values()).map((deposit) => ({
+          ...deposit,
+          ownerUserId: authenticatedOwnerId,
+        }))
+        const cashValidation = validatePortfolioCashIntegrity({
+          deposits: cashValidationDeposits,
+          ownerUserId: authenticatedOwnerId,
+        })
+        if (!cashValidation.valid) {
+          cashValidation.issues.forEach((message) => {
+            errors.push(`Cash-integrity error: ${message}`)
+          })
+        }
+      }
+    }
     const salaryEntries = salarySavingsSheetPresent
       ? salarySavings
       : existingSalarySavings.map((payload, index) => ({ rowNumber: index + 2, payload }))
     const preservedExistingSalarySavingsCount = salarySavingsSheetPresent ? 0 : salaryEntries.length
-    const warnings = !salarySavingsSheetPresent && backupVersion === '1'
-      ? ['This version 1 backup has no Salary Savings sheet. Existing salary savings will be preserved and validated against the restored investments.']
-      : []
+    if (!salarySavingsSheetPresent && backupVersion === '1') {
+      warnings.push(
+        'This version 1 backup has no Salary Savings sheet. Existing salary savings will be preserved and validated against the restored investments.',
+      )
+    }
     const validatedSalarySavings = []
     const salarySavingsErrors = []
     const salarySavingIds = new Set()

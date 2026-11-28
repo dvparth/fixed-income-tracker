@@ -33,6 +33,7 @@ export const createCoreServices = (dependencies) => {
     normalizedCookieSameSite,
     rateLimit,
     sessionSecret,
+    generateInterestEvents,
   } = dependencies
   const {
     optionalTextField,
@@ -54,6 +55,10 @@ export const createCoreServices = (dependencies) => {
     cashSettlementSchema,
     interestPayoutOverrideSchema,
     depositWriteBodySchema,
+    depositCompleteUpdateBodySchema,
+    depositWriteBodySchemaBase,
+    depositCreateBodySchema,
+    depositUpdateBodySchema,
     investmentRenewalAllocationSchema,
     investmentRenewalBodySchema,
     namedMasterItemSchema,
@@ -62,8 +67,238 @@ export const createCoreServices = (dependencies) => {
     masterDataBodySchema,
     validateRequest,
     sanitizeDepositWritePayload,
+    sanitizeDepositUpdatePayload,
     sanitizeRestoredDepositPayload,
+    validateDepositFinancialFields,
+    mergeDepositUpdate,
   } = dependencies.schemas
+
+  const getServerTodayYmd = () => {
+    const today = new Date()
+    const year = today.getFullYear()
+    const month = `${today.getMonth() + 1}`.padStart(2, '0')
+    const day = `${today.getDate()}`.padStart(2, '0')
+    return `${year}-${month}-${day}`
+  }
+
+  const normalizeCashNumber = (value) => {
+    const number = Number(value)
+    return Number.isFinite(number) ? number : 0
+  }
+
+  const resolveCashSourceEvent = ({
+    deposits,
+    ownerUserId,
+    eventId,
+    todayYmd = getServerTodayYmd(),
+  }) => {
+    const normalizedEventId = String(eventId || '').trim()
+    let sourceDepositId = ''
+    let eventType
+    let eventDate = ''
+
+    if (normalizedEventId.startsWith('maturity:')) {
+      eventType = 'Maturity'
+      sourceDepositId = normalizedEventId.slice('maturity:'.length)
+    } else if (normalizedEventId.startsWith('interest:')) {
+      eventType = 'Interest'
+      const parts = normalizedEventId.split(':')
+      sourceDepositId = parts[1] || ''
+      eventDate = parts.slice(2).join(':')
+    } else {
+      return { valid: false, message: 'Funding reference must use maturity:<id> or interest:<id>:<date>.' }
+    }
+
+    if (!sourceDepositId) {
+      return { valid: false, message: 'Cash source investment ID is missing.' }
+    }
+
+    const sourceDeposit = deposits.find((deposit) =>
+      String(deposit?.id || '').trim() === sourceDepositId,
+    )
+    if (!sourceDeposit) {
+      return { valid: false, message: `Cash source investment "${sourceDepositId}" was not found.` }
+    }
+    const sourceOwnerUserId = String(sourceDeposit.ownerUserId || '').trim()
+    const requestedOwnerUserId = String(ownerUserId || '').trim()
+    if (!sourceOwnerUserId || !requestedOwnerUserId) {
+      return {
+        valid: false,
+        reasonCode: 'MISSING_OWNER',
+        message: `Cash source "${sourceDepositId}" is missing an owner.`,
+      }
+    }
+    if (sourceOwnerUserId !== requestedOwnerUserId) {
+      return {
+        valid: false,
+        reasonCode: 'CROSS_OWNER_SOURCE',
+        message: `Cash source "${sourceDepositId}" belongs to a different portfolio.`,
+      }
+    }
+
+    if (eventType === 'Maturity') {
+      const maturityDate = sourceDeposit.status === 'Closed' && sourceDeposit.closureDate
+        ? String(sourceDeposit.closureDate).trim()
+        : String(sourceDeposit.maturityDate || '').trim()
+      if (!maturityDate || maturityDate > todayYmd) {
+        return {
+          valid: false,
+          message: `Maturity source "${normalizedEventId}" is not eligible before maturity or closure.`,
+        }
+      }
+      const maturityAfterTax = normalizeCashNumber(sourceDeposit.maturityAfterTax)
+      if (
+        sourceDeposit.maturityAfterTax === '' ||
+        sourceDeposit.maturityAfterTax === null ||
+        sourceDeposit.maturityAfterTax === undefined ||
+        !Number.isFinite(Number(sourceDeposit.maturityAfterTax))
+      ) {
+        return { valid: false, message: `Maturity source "${normalizedEventId}" has no post-TDS proceeds.` }
+      }
+      if (maturityAfterTax < 0) {
+        return { valid: false, message: `Maturity source "${normalizedEventId}" has negative proceeds.` }
+      }
+      return {
+        valid: true,
+        sourceInvestmentId: sourceDepositId,
+        eventType,
+        sourcePortfolioOwner: ownerUserId,
+        eventDate: maturityDate,
+        eligibleNetAmount: maturityAfterTax,
+        isRealized: maturityDate <= todayYmd,
+      }
+    }
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
+      return { valid: false, message: `Interest source "${normalizedEventId}" has an invalid event date.` }
+    }
+    if (eventDate > todayYmd) {
+      return { valid: false, message: `Interest source "${normalizedEventId}" is not due yet.` }
+    }
+
+    const interestEvents =
+      typeof generateInterestEvents === 'function'
+        ? generateInterestEvents(sourceDeposit)
+        : []
+    const event = interestEvents.find((candidate) =>
+      candidate.eventId === normalizedEventId,
+    )
+    if (!event) {
+      return { valid: false, message: `Interest source "${normalizedEventId}" was not found in the source schedule.` }
+    }
+    const eligibleNetAmount = normalizeCashNumber(event.amount)
+    if (eligibleNetAmount < 0) {
+      return { valid: false, message: `Interest source "${normalizedEventId}" has negative net proceeds.` }
+    }
+    return {
+      valid: true,
+      sourceInvestmentId: sourceDepositId,
+      eventType,
+      sourcePortfolioOwner: ownerUserId,
+      eventDate,
+      eligibleNetAmount,
+      isRealized: eventDate <= todayYmd,
+    }
+  }
+
+  const validatePortfolioCashIntegrity = ({
+    deposits,
+    ownerUserId,
+    todayYmd = getServerTodayYmd(),
+  } = {}) => {
+    const issues = []
+    const portfolioDeposits = Array.isArray(deposits) ? deposits : []
+    const allocationTotals = new Map()
+    const settlementTotals = new Map()
+    const eventDefinitions = new Map()
+
+    portfolioDeposits.forEach((deposit) => {
+      const allocationEventIds = new Set()
+      ;(Array.isArray(deposit?.allocations) ? deposit.allocations : []).forEach((allocation) => {
+        const eventId = String(allocation?.eventId || '').trim()
+        const amount = Number(allocation?.amount)
+        if (!eventId) {
+          issues.push(`Investment "${deposit.id || '(missing)'}" contains an allocation with no source event ID.`)
+          return
+        }
+        if (!Number.isFinite(amount) || amount <= 0) {
+          issues.push(`Allocation "${eventId}" must have a positive finite amount.`)
+          return
+        }
+        if (allocationEventIds.has(eventId)) {
+          issues.push(`Investment "${deposit.id || '(missing)'}" duplicates allocation source "${eventId}".`)
+        }
+        allocationEventIds.add(eventId)
+
+        const resolution = resolveCashSourceEvent({
+          deposits: portfolioDeposits,
+          ownerUserId,
+          eventId,
+          todayYmd,
+        })
+        if (!resolution.valid) {
+          issues.push(resolution.message)
+          return
+        }
+        allocationTotals.set(eventId, (allocationTotals.get(eventId) || 0) + amount)
+        if (!eventDefinitions.has(eventId)) {
+          eventDefinitions.set(eventId, resolution)
+        }
+      })
+
+      const settlementEventIds = new Set()
+      ;(Array.isArray(deposit?.cashSettlements) ? deposit.cashSettlements : []).forEach((settlement) => {
+        const eventId = String(settlement?.eventId || '').trim()
+        const amount = Number(settlement?.amount)
+        if (!eventId) {
+          issues.push(`Investment "${deposit.id || '(missing)'}" contains a settlement with no source event ID.`)
+          return
+        }
+        if (!Number.isFinite(amount) || amount <= 0) {
+          issues.push(`Settlement "${eventId}" must have a positive finite amount.`)
+          return
+        }
+        if (settlementEventIds.has(eventId)) {
+          issues.push(`Investment "${deposit.id || '(missing)'}" duplicates settlement source "${eventId}".`)
+        }
+        settlementEventIds.add(eventId)
+
+        const resolution = resolveCashSourceEvent({
+          deposits: portfolioDeposits,
+          ownerUserId,
+          eventId,
+          todayYmd,
+        })
+        if (!resolution.valid) {
+          issues.push(resolution.message)
+          return
+        }
+        if (resolution.sourceInvestmentId !== String(deposit.id || '').trim()) {
+          issues.push(`Settlement "${eventId}" must be recorded on its source investment "${resolution.sourceInvestmentId}".`)
+        }
+        settlementTotals.set(eventId, (settlementTotals.get(eventId) || 0) + amount)
+        if (!eventDefinitions.has(eventId)) {
+          eventDefinitions.set(eventId, resolution)
+        }
+      })
+    })
+
+    eventDefinitions.forEach((resolution, eventId) => {
+      const allocations = allocationTotals.get(eventId) || 0
+      const settlements = settlementTotals.get(eventId) || 0
+      const consumed = allocations + settlements
+      if (consumed > resolution.eligibleNetAmount + 0.0001) {
+        issues.push(
+          `Cash source "${eventId}" is over-consumed: ${consumed} allocated or settled, available net cash is ${resolution.eligibleNetAmount}.`,
+        )
+      }
+    })
+
+    return {
+      valid: issues.length === 0,
+      issues,
+    }
+  }
 
 
   const getMaturitySourceEventId = (depositId) => `maturity:${depositId}`
@@ -279,14 +514,25 @@ export const createCoreServices = (dependencies) => {
     }
 
     if (/^\d{4}-\d{2}-\d{2}$/.test(rawValue)) {
-      return rawValue
+      const [year, month, day] = rawValue.split('-').map(Number)
+      const candidate = new Date(year, month - 1, day)
+      return (
+        candidate.getFullYear() === year &&
+        candidate.getMonth() === month - 1 &&
+        candidate.getDate() === day
+      ) ? rawValue : ''
     }
 
     const slashMatch = rawValue.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/)
     if (slashMatch) {
       const [, day, month, year] = slashMatch
       const candidate = new Date(Number(year), Number(month) - 1, Number(day))
-      return Number.isNaN(candidate.getTime()) ? '' : toYmd(candidate)
+      const isValid =
+        !Number.isNaN(candidate.getTime()) &&
+        candidate.getFullYear() === Number(year) &&
+        candidate.getMonth() === Number(month) - 1 &&
+        candidate.getDate() === Number(day)
+      return isValid ? toYmd(candidate) : ''
     }
 
     const candidate = new Date(rawValue)
@@ -643,6 +889,23 @@ export const createCoreServices = (dependencies) => {
       const maturityAfterTax = parseNumber(row['Amount Received at Maturity'])
       const notes = normalizeImportRowText(row, 'Notes')
 
+      const numericImportColumns = [
+        ['Principal Amount', principalAmount, true],
+        ['Interest Rate %', interestRate, false],
+        ['Interest Paid Before TDS', interestPayoutBeforeTds, false],
+        ['Amount Received Each Payout', interestPayoutAfterTds, false],
+        ['Amount at Maturity Before TDS', maturityBeforeTax, false],
+        ['Amount Received at Maturity', maturityAfterTax, false],
+      ]
+      numericImportColumns.forEach(([column, parsedValue, required]) => {
+        const rawValue = row[column]
+        const supplied = rawValue !== '' && rawValue !== null && rawValue !== undefined
+        if ((required && (!supplied || parsedValue === '')) ||
+            (supplied && parsedValue === '')) {
+          errors.push(`${column} must be a finite number.`)
+        }
+      })
+
       if (!holderName) {
         errors.push('Holder is required.')
       }
@@ -695,6 +958,23 @@ export const createCoreServices = (dependencies) => {
       if (effectivePayoutMode === 'yearly-fixed' && !/^\d{2}-\d{2}$/.test(yearlyPayoutMonthDay)) {
         errors.push('Interest Payment Date is required for yearly-fixed payout mode and must use MM-DD.')
       }
+
+      validateDepositFinancialFields({
+        principalAmount,
+        interestRate,
+        maturityBeforeTax,
+        maturityAfterTax,
+        interestPayoutBeforeTds,
+        interestPayoutAfterTds,
+        investmentDate,
+        maturityDate,
+      }).forEach((issue) => {
+        const label = String(issue.path[0] || '')
+          .replace(/([A-Z])/g, ' $1')
+          .replace(/^./, (character) => character.toUpperCase())
+          .trim()
+        errors.push(`${label}: ${issue.message}`)
+      })
 
       const identityKey = buildInvestmentIdentityKey({
         holderName,
@@ -1399,6 +1679,9 @@ export const createCoreServices = (dependencies) => {
     cashSettlementSchema,
     interestPayoutOverrideSchema,
     depositWriteBodySchema,
+    depositCompleteUpdateBodySchema,
+    depositWriteBodySchemaBase,
+    depositCreateBodySchema,
     investmentRenewalAllocationSchema,
     investmentRenewalBodySchema,
     namedMasterItemSchema,
@@ -1407,7 +1690,10 @@ export const createCoreServices = (dependencies) => {
     masterDataBodySchema,
     validateRequest,
     sanitizeDepositWritePayload,
+    sanitizeDepositUpdatePayload,
     sanitizeRestoredDepositPayload,
+    depositUpdateBodySchema,
+    mergeDepositUpdate,
     normalizeSystemRole,
     normalizeUserDoc,
     buildPortfolioDisplayName,
@@ -1443,6 +1729,8 @@ export const createCoreServices = (dependencies) => {
     buildHealthPayload,
     buildDetailedHealthPayload,
     validateAndNormalizeImportRows,
+    resolveCashSourceEvent,
+    validatePortfolioCashIntegrity,
     connectDatabase,
     verifyGoogleCredential,
     createSession,

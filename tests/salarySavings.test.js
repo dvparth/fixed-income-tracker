@@ -27,6 +27,9 @@ const {
   parseBackupWorkbook,
   parseImportWorkbook,
   validateBackupSnapshot,
+  validateAndNormalizeImportRows,
+  resolveCashSourceEvent,
+  validatePortfolioCashIntegrity,
 } = await import('../server/index.js')
 const ownerUserId = '65f000000000000000000001'
 const sessionToken = 'salary-savings-test-session'
@@ -139,6 +142,7 @@ const validate = (salarySavings, deposits = [], overrides = {}) => validateBacku
   deposits,
   salarySavings,
   salarySavingsSheetPresent: true,
+  authenticatedOwnerUserId: ownerUserId,
   recordCounts: {
     investmentCount: deposits.length,
     salarySavingsCount: salarySavings.length,
@@ -170,6 +174,471 @@ test('import date normalization preserves Excel serial date boundaries', () => {
   assert.equal(normalizeImportDate(59), '1900-02-28')
   assert.equal(normalizeImportDate(60), '1900-03-01')
   assert.equal(normalizeImportDate(61), '1900-03-01')
+  assert.equal(normalizeImportDate('2026-02-30'), '')
+  assert.equal(normalizeImportDate('31/04/2026'), '')
+})
+
+test('cash source resolver distinguishes maturity and net interest cash', () => {
+  const todayYmd = '2026-11-28'
+  const maturitySource = {
+    id: 'maturity-source',
+    ownerUserId,
+    status: 'Closed',
+    maturityDate: '2026-12-31',
+    closureDate: '2026-11-01',
+    maturityAfterTax: 100000,
+  }
+  const interestSource = {
+    id: 'interest-source',
+    ownerUserId,
+    status: 'Open',
+    payoutMode: 'quarterly-fy',
+    interestPayoutBeforeTds: 1000,
+    interestPayoutAfterTds: 900,
+    investmentDate: '2025-04-01',
+    maturityDate: '2027-04-01',
+  }
+
+  const maturity = resolveCashSourceEvent({
+    deposits: [maturitySource, interestSource],
+    ownerUserId,
+    eventId: 'maturity:maturity-source',
+    todayYmd,
+  })
+  assert.equal(maturity.valid, true)
+  assert.equal(maturity.eligibleNetAmount, 100000)
+
+  const interest = resolveCashSourceEvent({
+    deposits: [maturitySource, interestSource],
+    ownerUserId,
+    eventId: 'interest:interest-source:2026-09-30',
+    todayYmd,
+  })
+  assert.equal(interest.valid, true)
+  assert.equal(interest.eligibleNetAmount, 900)
+
+  const unknown = resolveCashSourceEvent({
+    deposits: [maturitySource],
+    ownerUserId,
+    eventId: 'maturity:missing',
+    todayYmd,
+  })
+  assert.equal(unknown.valid, false)
+
+  const future = resolveCashSourceEvent({
+    deposits: [{
+      ...maturitySource,
+      closureDate: '2026-12-01',
+      maturityDate: '2026-12-01',
+    }],
+    ownerUserId,
+    eventId: 'maturity:maturity-source',
+    todayYmd,
+  })
+  assert.equal(future.valid, false)
+
+  const missingOwner = resolveCashSourceEvent({
+    deposits: [{
+      ...maturitySource,
+      ownerUserId: '',
+    }],
+    ownerUserId,
+    eventId: 'maturity:maturity-source',
+    todayYmd,
+  })
+  assert.equal(missingOwner.valid, false)
+  assert.equal(missingOwner.reasonCode, 'MISSING_OWNER')
+})
+
+test('portfolio cash validator rejects duplicate, cross-portfolio and over-capacity references', () => {
+  const source = {
+    id: 'cash-source',
+    ownerUserId,
+    status: 'Closed',
+    maturityDate: '2026-11-01',
+    closureDate: '2026-11-01',
+    maturityAfterTax: 100000,
+  }
+
+  const duplicate = validatePortfolioCashIntegrity({
+    deposits: [{
+      id: 'destination',
+      ownerUserId,
+      allocations: [
+        { eventId: 'maturity:cash-source', amount: 40000 },
+        { eventId: 'maturity:cash-source', amount: 40000 },
+      ],
+    }, source],
+    ownerUserId,
+    todayYmd: '2026-11-28',
+  })
+  assert.equal(duplicate.valid, false)
+  assert.ok(duplicate.issues.some((message) => message.includes('duplicates allocation')))
+
+  const overCapacity = validatePortfolioCashIntegrity({
+    deposits: [
+      { id: 'destination-a', ownerUserId, allocations: [{ eventId: 'maturity:cash-source', amount: 60000 }] },
+      { id: 'destination-b', ownerUserId, allocations: [{ eventId: 'maturity:cash-source', amount: 60000 }] },
+      source,
+    ],
+    ownerUserId,
+    todayYmd: '2026-11-28',
+  })
+  assert.equal(overCapacity.valid, false)
+  assert.ok(overCapacity.issues.some((message) => message.includes('over-consumed')))
+
+  const crossPortfolio = validatePortfolioCashIntegrity({
+    deposits: [{
+      id: 'destination',
+      ownerUserId,
+      allocations: [{ eventId: 'maturity:foreign-source', amount: 1000 }],
+    }, {
+      ...source,
+      id: 'foreign-source',
+      ownerUserId: '65f000000000000000000999',
+    }],
+    ownerUserId,
+    todayYmd: '2026-11-28',
+  })
+  assert.equal(crossPortfolio.valid, false)
+  assert.ok(crossPortfolio.issues.some((message) => message.includes('different portfolio')))
+})
+
+test('portfolio cash validator includes settlements and supports allocation release', () => {
+  const source = {
+    id: 'cash-source',
+    ownerUserId,
+    status: 'Closed',
+    maturityDate: '2026-11-01',
+    closureDate: '2026-11-01',
+    maturityAfterTax: 100000,
+  }
+
+  const allocationsPlusSettlements = validatePortfolioCashIntegrity({
+    deposits: [
+      { ...source, ownerUserId, cashSettlements: [{ eventId: 'maturity:cash-source', amount: 60000 }] },
+      { id: 'destination', ownerUserId, allocations: [{ eventId: 'maturity:cash-source', amount: 50000 }] },
+    ],
+    ownerUserId,
+    todayYmd: '2026-11-28',
+  })
+  assert.equal(allocationsPlusSettlements.valid, false)
+  assert.ok(allocationsPlusSettlements.issues.some((message) => message.includes('over-consumed')))
+
+  const validPartial = validatePortfolioCashIntegrity({
+    deposits: [
+      { ...source, ownerUserId, cashSettlements: [{ eventId: 'maturity:cash-source', amount: 20000 }] },
+      { id: 'destination', ownerUserId, allocations: [{ eventId: 'maturity:cash-source', amount: 50000 }] },
+    ],
+    ownerUserId,
+    todayYmd: '2026-11-28',
+  })
+  assert.equal(validPartial.valid, true)
+
+  const released = validatePortfolioCashIntegrity({
+    deposits: [
+      { ...source, ownerUserId, cashSettlements: [] },
+      { id: 'destination', ownerUserId, allocations: [] },
+    ],
+    ownerUserId,
+    todayYmd: '2026-11-28',
+  })
+  assert.equal(released.valid, true)
+})
+
+test('investment import rejects invalid financial values and date relationships', () => {
+  const baseRow = {
+    Holder: 'Owner',
+    'Bank or Issuer': 'Example Bank',
+    'Account or Certificate No': 'EX-1',
+    'Instrument Type': 'FD',
+    'Principal Amount': 100000,
+    'Investment Date': '2026-04-01',
+    'Maturity Date': '2027-04-01',
+    Status: 'Open',
+  }
+
+  const negativePrincipal = validateAndNormalizeImportRows({
+    rows: [{ ...baseRow, 'Principal Amount': -1 }],
+    existingDeposits: [],
+  })
+  assert.ok(negativePrincipal.rows[0].errors.some((message) => message.includes('Principal Amount')))
+
+  const invalidDate = validateAndNormalizeImportRows({
+    rows: [{ ...baseRow, 'Investment Date': '2026-02-30' }],
+    existingDeposits: [],
+  })
+  assert.ok(invalidDate.rows[0].errors.some((message) => message.includes('Investment Date')))
+
+  const maturityBeforeInvestment = validateAndNormalizeImportRows({
+    rows: [{ ...baseRow, 'Maturity Date': '2026-03-31' }],
+    existingDeposits: [],
+  })
+  assert.ok(maturityBeforeInvestment.rows[0].errors.some((message) => message.includes('Maturity Date')))
+
+  const invalidNumeric = validateAndNormalizeImportRows({
+    rows: [{ ...baseRow, 'Interest Rate %': 'not-a-number' }],
+    existingDeposits: [],
+  })
+  assert.ok(invalidNumeric.rows[0].errors.some((message) => message.includes('Interest Rate %')))
+
+  const netOverGross = validateAndNormalizeImportRows({
+    rows: [{
+      ...baseRow,
+      'Amount at Maturity Before TDS': 100000,
+      'Amount Received at Maturity': 100001,
+      'Interest Paid Before TDS': 100,
+      'Amount Received Each Payout': 101,
+    }],
+    existingDeposits: [],
+  })
+  assert.ok(netOverGross.rows[0].errors.some((message) => message.includes('maturity proceeds')))
+  assert.ok(netOverGross.rows[0].errors.some((message) => message.includes('interest payout')))
+})
+
+test('investment PUT accepts partial updates and preserves omitted fields', async () => {
+  const originals = {
+    findOne: Deposit.findOne,
+    findOneAndUpdate: Deposit.findOneAndUpdate,
+  }
+  const existing = {
+    id: 'investment-partial',
+    ownerUserId,
+    srNo: 7,
+    parentInvestmentId: '',
+    holderName: 'Owner',
+    bankName: 'Example Bank',
+    principalAmount: 100000,
+    interestRate: 7,
+    investmentDate: '2026-04-01',
+    maturityDate: '2027-04-01',
+    maturityBeforeTax: 120000,
+    maturityAfterTax: 110000,
+    status: 'Open',
+    isDeleted: false,
+    notes: 'Before',
+  }
+  let appliedUpdate
+  Deposit.findOne = () => ({ lean: async () => ({ ...existing }) })
+  Deposit.findOneAndUpdate = (_query, update) => ({
+    lean: async () => {
+      appliedUpdate = update
+      return { ...existing, ...update }
+    },
+  })
+
+  try {
+    const ordinary = await authenticatedRequest('put', `/api/deposits/investment-partial?ownerUserId=${ownerUserId}`)
+      .set('Origin', 'https://app.example.test')
+      .send({ notes: 'After', isDeleted: false })
+      .expect(200)
+    assert.equal(ordinary.body.notes, 'After')
+    assert.equal(ordinary.body.principalAmount, existing.principalAmount)
+    assert.equal(ordinary.body.investmentDate, existing.investmentDate)
+    assert.equal(ordinary.body.maturityBeforeTax, existing.maturityBeforeTax)
+    assert.equal(appliedUpdate.notes, 'After')
+    assert.equal(Object.prototype.hasOwnProperty.call(appliedUpdate, 'principalAmount'), false)
+    assert.equal(Object.prototype.hasOwnProperty.call(appliedUpdate, 'investmentDate'), false)
+    assert.equal(Object.prototype.hasOwnProperty.call(appliedUpdate, 'isDeleted'), false)
+
+    await authenticatedRequest('put', `/api/deposits/investment-partial?ownerUserId=${ownerUserId}`)
+      .set('Origin', 'https://app.example.test')
+      .send({ isDeleted: true })
+      .expect(400)
+
+    await authenticatedRequest('put', `/api/deposits/investment-partial?ownerUserId=${ownerUserId}`)
+      .set('Origin', 'https://app.example.test')
+      .send({ principalAmount: 0 })
+      .expect(400)
+
+    for (const payload of [
+      { principalAmount: '' },
+      { investmentDate: '' },
+      { maturityDate: '' },
+      { investmentDate: '2026-02-30' },
+      { maturityDate: '2026-02-30' },
+    ]) {
+      await authenticatedRequest('put', `/api/deposits/investment-partial?ownerUserId=${ownerUserId}`)
+        .set('Origin', 'https://app.example.test')
+        .send(payload)
+        .expect(400)
+    }
+
+    await authenticatedRequest('put', `/api/deposits/investment-partial?ownerUserId=${ownerUserId}`)
+      .set('Origin', 'https://app.example.test')
+      .send({ maturityAfterTax: 125000 })
+      .expect(400)
+
+    const grossRestore = await authenticatedRequest('put', `/api/deposits/investment-partial?ownerUserId=${ownerUserId}`)
+      .set('Origin', 'https://app.example.test')
+      .send({ maturityBeforeTax: 130000 })
+      .expect(200)
+    assert.equal(grossRestore.body.maturityBeforeTax, 130000)
+    assert.equal(grossRestore.body.maturityAfterTax, existing.maturityAfterTax)
+
+    await authenticatedRequest('put', `/api/deposits/investment-partial?ownerUserId=${ownerUserId}`)
+      .set('Origin', 'https://app.example.test')
+      .send({ ownerUserId })
+      .expect(400)
+
+    await authenticatedRequest('put', `/api/deposits/investment-partial?ownerUserId=${ownerUserId}`)
+      .set('Origin', 'https://app.example.test')
+      .send({ id: 'different-id', notes: 'Rejected' })
+      .expect(400)
+  } finally {
+    Deposit.findOne = originals.findOne
+    Deposit.findOneAndUpdate = originals.findOneAndUpdate
+  }
+})
+
+test('tax estimation API applies the requested financial year', async () => {
+  const MasterData = mongoose.model('MasterData')
+  const originals = {
+    depositFind: Deposit.find,
+    masterFindOne: MasterData.findOne,
+  }
+  Deposit.find = () => ({
+    lean: async () => [{
+      id: 'tax-fy-investment',
+      ownerUserId,
+      holderName: 'Owner',
+      bankName: 'Example Bank',
+      instrumentType: 'FD',
+      principalAmount: 200000,
+      interestRate: 7,
+      investmentDate: '2026-04-01',
+      maturityDate: '2028-04-01',
+      status: 'Open',
+      payoutMode: 'on-maturity',
+      calculationFrequency: 'QUARTERLY',
+      isDeleted: false,
+    }],
+  })
+  MasterData.findOne = () => ({
+    session() { return this },
+    lean: async () => ({
+      owners: [{ id: 'owner-1', name: 'Owner', ownerType: 'Individual', taxSlabRate: 30 }],
+    }),
+  })
+
+  try {
+    const firstYear = await authenticatedRequest(
+      'get',
+      `/api/tax-estimation?fy=2026-27&ownerUserId=${ownerUserId}`,
+    ).expect(200)
+    const secondYear = await authenticatedRequest(
+      'get',
+      `/api/tax-estimation?fy=2027-28&ownerUserId=${ownerUserId}`,
+    ).expect(200)
+    const outsideYear = await authenticatedRequest(
+      'get',
+      `/api/tax-estimation?fy=2029-30&ownerUserId=${ownerUserId}`,
+    ).expect(200)
+
+    assert.equal(firstYear.body.fy, '2026-27')
+    assert.equal(secondYear.body.fy, '2027-28')
+    assert.equal(outsideYear.body.fy, '2029-30')
+    assert.ok(firstYear.body.consolidatedPortfolioSummary.totalEstimatedTaxableInterest > 0)
+    assert.ok(secondYear.body.consolidatedPortfolioSummary.totalEstimatedTaxableInterest > 0)
+    assert.notEqual(
+      firstYear.body.consolidatedPortfolioSummary.totalEstimatedTaxableInterest,
+      secondYear.body.consolidatedPortfolioSummary.totalEstimatedTaxableInterest,
+    )
+    assert.equal(outsideYear.body.consolidatedPortfolioSummary.totalEstimatedTaxableInterest, 0)
+  } finally {
+    Deposit.find = originals.depositFind
+    MasterData.findOne = originals.masterFindOne
+  }
+})
+
+test('investment PUT enforces portfolio-wide cash capacity', async () => {
+  const originals = {
+    depositFind: Deposit.find,
+    depositFindOne: Deposit.findOne,
+    depositFindOneAndUpdate: Deposit.findOneAndUpdate,
+  }
+  const source = {
+    id: 'cash-source-api',
+    ownerUserId,
+    status: 'Closed',
+    maturityDate: '2026-11-01',
+    closureDate: '2026-11-01',
+    maturityBeforeTax: 110000,
+    maturityAfterTax: 100000,
+  }
+  const destination = {
+    id: 'cash-destination-api',
+    ownerUserId,
+    status: 'Open',
+    principalAmount: 50000,
+    investmentDate: '2026-11-02',
+    maturityDate: '2027-11-02',
+    maturityBeforeTax: '',
+    maturityAfterTax: '',
+    allocations: [],
+  }
+  let portfolio = [source, destination]
+
+  Deposit.find = (query = {}) => ({
+    lean: async () => portfolio.filter((deposit) =>
+      (!query.ownerUserId || deposit.ownerUserId === query.ownerUserId),
+    ),
+  })
+  Deposit.findOne = (query = {}) => ({
+    lean: async () => portfolio.find((deposit) =>
+      (!query.id || deposit.id === query.id) &&
+      (!query.ownerUserId || deposit.ownerUserId === query.ownerUserId),
+    ) || null,
+  })
+  Deposit.findOneAndUpdate = (query, update) => ({
+    lean: async () => {
+      const index = portfolio.findIndex((deposit) => deposit.id === query.id)
+      if (index < 0) return null
+      portfolio[index] = { ...portfolio[index], ...update }
+      return portfolio[index]
+    },
+  })
+
+  try {
+    await authenticatedRequest('put', `/api/deposits/cash-destination-api?ownerUserId=${ownerUserId}`)
+      .set('Origin', 'https://app.example.test')
+      .send({ allocations: [{ eventId: 'maturity:cash-source-api', amount: 40000 }] })
+      .expect(200)
+
+    await authenticatedRequest('put', `/api/deposits/cash-destination-api?ownerUserId=${ownerUserId}`)
+      .set('Origin', 'https://app.example.test')
+      .send({ allocations: [{ eventId: 'maturity:cash-source-api', amount: 110000 }] })
+      .expect(400)
+
+    await authenticatedRequest('put', `/api/deposits/cash-destination-api?ownerUserId=${ownerUserId}`)
+      .set('Origin', 'https://app.example.test')
+      .send({ allocations: [{ eventId: 'maturity:cash-source-api', amount: 40000 }, { eventId: 'maturity:cash-source-api', amount: 10000 }] })
+      .expect(400)
+
+    await authenticatedRequest('put', `/api/deposits/cash-destination-api?ownerUserId=${ownerUserId}`)
+      .set('Origin', 'https://app.example.test')
+      .send({ allocations: [{ eventId: 'maturity:unknown-source', amount: 1000 }] })
+      .expect(400)
+
+    await authenticatedRequest('put', `/api/deposits/cash-destination-api?ownerUserId=${ownerUserId}`)
+      .set('Origin', 'https://app.example.test')
+      .send({ allocations: [] })
+      .expect(200)
+
+    await authenticatedRequest('put', `/api/deposits/cash-destination-api?ownerUserId=${ownerUserId}`)
+      .set('Origin', 'https://app.example.test')
+      .send({ allocations: [{ eventId: 'maturity:cash-source-api', amount: 40000 }] })
+      .expect(200)
+
+    await authenticatedRequest('put', `/api/deposits/cash-source-api?ownerUserId=${ownerUserId}`)
+      .set('Origin', 'https://app.example.test')
+      .send({ maturityAfterTax: 30000 })
+      .expect(400)
+  } finally {
+    Deposit.find = originals.depositFind
+    Deposit.findOne = originals.depositFindOne
+    Deposit.findOneAndUpdate = originals.depositFindOneAndUpdate
+  }
 })
 
 test('salary savings financial years include April through March boundaries', () => {
@@ -302,6 +771,23 @@ test('backup validation rejects duplicate months and salary allocations over tar
   assert.ok(result.errors.some((message) => message.includes('cannot exceed the monthly savings amount')))
 })
 
+test('backup validation warns about questionable legacy financial values without blocking restoration', () => {
+  const legacy = validDeposit({
+    maturityBeforeTax: 100,
+    maturityAfterTax: 101,
+    tdsPercent: 101,
+    tdsAmount: -5,
+  })
+  legacy.payload.id = 'deposit-1'
+  legacy.payload.status = 'Open'
+  const result = validate([salarySaving({ investmentAllocations: [] })], [legacy])
+
+  assert.equal(result.hasErrors, false, JSON.stringify({ errors: result.errors, rowErrors: result.rowErrors, warnings: result.warnings }))
+  assert.ok(result.warnings.some((warning) => warning.includes('net maturity proceeds exceed gross')))
+  assert.ok(result.warnings.some((warning) => warning.includes('TDS percentage')))
+  assert.ok(result.warnings.some((warning) => warning.includes('TDS amount')))
+})
+
 test('backup validation rejects missing investment references and principal over-allocation', () => {
   const missingReference = validate([salarySaving()], [])
   assert.equal(missingReference.hasErrors, true)
@@ -319,6 +805,28 @@ test('backup validation rejects missing investment references and principal over
   ], [validDeposit()])
   assert.equal(unsupportedField.hasErrors, true)
   assert.ok(unsupportedField.errors.some((message) => message.includes('unsupported or invalid fields')))
+})
+
+test('backup cash references require an authenticated destination owner', () => {
+  const source = validDeposit({
+    id: 'cash-source',
+    status: 'Closed',
+    investmentDate: '2024-01-01',
+    maturityDate: '2026-01-01',
+    closureDate: '2026-01-01',
+    maturityBeforeTax: 1100,
+    maturityAfterTax: 1000,
+  })
+  const destination = validDeposit({
+    id: 'cash-destination',
+    allocations: [{ eventId: 'maturity:cash-source', amount: 500 }],
+  })
+  const result = validate([], [source, destination], { authenticatedOwnerUserId: '' })
+
+  assert.equal(result.hasErrors, true)
+  assert.ok(result.errors.some((message) =>
+    message.includes('authenticated destination portfolio owner'),
+  ))
 })
 
 test('legacy version 1 backup preserves existing salary savings when links still validate', () => {
@@ -409,7 +917,10 @@ test('current backup format exports and validates investment and salary data', a
     salarySavings: [saving],
   })
   const parsed = await parseBackupWorkbook(workbookBuffer)
-  const result = validateBackupSnapshot(parsed)
+  const result = validateBackupSnapshot({
+    ...parsed,
+    authenticatedOwnerUserId: ownerUserId,
+  })
 
   assert.equal(result.hasErrors, false, result.errors.join(' '))
   assert.equal(parsed.salarySavingsSheetPresent, true)
@@ -428,6 +939,8 @@ test('version 3 backup preserves parent lineage and closed salary links without 
     ...validDeposit().payload,
     id: 'parent-investment',
     status: 'Closed',
+    closureDate: '2026-10-01',
+    maturityAfterTax: 1000,
   }
   const successor = {
     ...validDeposit().payload,
@@ -460,7 +973,10 @@ test('version 3 backup preserves parent lineage and closed salary links without 
     salarySavings: [saving],
   })
   const parsed = await parseBackupWorkbook(workbookBuffer)
-  const result = validateBackupSnapshot(parsed)
+  const result = validateBackupSnapshot({
+    ...parsed,
+    authenticatedOwnerUserId: ownerUserId,
+  })
 
   assert.equal(parsed.metadataRows.find((row) => row.Field === 'Workbook version').Value, '3')
   assert.equal(result.hasErrors, false, JSON.stringify({ errors: result.errors, rowErrors: result.rowErrors }))
@@ -648,6 +1164,8 @@ test('backup restore converts investment and salary timestamps back to dates', a
         ...validDeposit().payload,
         ownerUserId,
         status: 'Closed',
+        closureDate: '2026-10-01',
+        maturityAfterTax: 1000,
         createdAt: investmentCreatedAt,
         updatedAt: investmentCreatedAt,
         allocations: [],

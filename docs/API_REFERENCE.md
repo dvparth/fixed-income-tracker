@@ -1,0 +1,117 @@
+# YieldFlow API Reference
+
+This reference reflects the route handlers and Zod schemas in `server/routes/` and `server/services/schemas.js`. The API has no OpenAPI generator or version prefix.
+
+- [Application and developer guide](./COMPLETE_APPLICATION_DOCUMENTATION.md)
+- [Repository quick start](../README.md)
+
+## Conventions and access
+
+- Unless noted otherwise, private routes require the `yieldflow_session` cookie (or the configured `SERVER_SESSION_COOKIE_NAME`).
+- `ownerUserId` is optional on owner-scoped routes. If supplied, it must resolve to a portfolio accessible to the signed-in user. A read-shared guest can read that portfolio but cannot write. Admin users can select portfolios available to their admin context.
+- Route-specific Zod validation rejects unknown fields on strict schemas. Validation errors commonly use `{ "message": "Request validation failed", "requestId": "...", "issues": [{ "path": "...", "message": "..." }] }`.
+- Errors are not completely uniform. Routes may return a simple `{message}` or additional `issues`, `rowErrors`, `sourcePortfolio`, or preview information. Unexpected exceptions are logged with a request ID and returned as a generic 500 response.
+- When `SERVER_CSRF_STRICT_ORIGIN=true`, browser state-changing requests require an allowed `Origin` or `Referer`; the Google redirect callback has a special flow.
+- Multipart workbook routes expect a file field named `file`. Upload size is limited by `SERVER_UPLOAD_MAX_MB`.
+
+## Health and demo
+
+| Method and route | Access, parameters, and validation | Success | Errors and side effects |
+| --- | --- | --- | --- |
+| `GET /api/health` | Public; no parameters. | `200` when MongoDB is connected, otherwise `503`; `{ ok, status, service, timestamp }`. | Read-only and intentionally minimal. |
+| `GET /api/health/details` | Admin session or `SERVER_HEALTH_DETAIL_TOKEN` in `X-Health-Token` or `?token=`. Query is strict. | `200` when MongoDB is connected, otherwise `503`; adds uptime, environment, port, DB state/name/host, auth configuration flags, and collection names. | Unauthorized access returns `404` to hide the endpoint. |
+| `GET /api/demo/portfolio` | Public when demo is enabled; demo rate limit applies. | `{ portfolio, deposits, masterData, salarySavings }`. | `404` when demo is disabled. Read-only snapshot. |
+| `GET /api/demo/tax-estimation?fy=YYYY-YY` | Public when demo is enabled; optional non-empty `fy` of at most 12 characters; demo rate limit applies. | Tax estimate `{ fy, ownerWiseSummary, consolidatedPortfolioSummary }`. | Disabled demo returns `404`. The FY parser is not a strict label validator; see [known limitations](./COMPLETE_APPLICATION_DOCUMENTATION.md#12-known-implementation-limitations-to-retain-visibly). |
+
+## Authentication
+
+| Method and route | Request | Success | Errors and side effects |
+| --- | --- | --- | --- |
+| `GET /api/auth/session` | No body. Authentication is optional. | Unauthenticated: `{ authenticated: false }`. Authenticated: session response containing user, `accessiblePortfolios`, and `activePortfolioOwnerId`. | Reads the cookie session. |
+| `POST /api/auth/google` | JSON `{ credential: "<Google ID token>" }`; strict schema. Auth rate limit. | Sets an HttpOnly session cookie and returns the authenticated session response. | Invalid schema: `400`; credential verification/upsert errors use the generic error handler. Calls Google's tokeninfo endpoint and creates/updates user/session data. |
+| `POST /api/auth/google/redirect` | Google redirect form body with `credential` and optional `g_csrf_token`; schema allows Google's additional form fields. Auth rate limit. | `303` redirect to an allowed/fallback frontend URL after successful verification and cookie creation. | Missing/mismatched CSRF body/cookie token redirects without creating a session. |
+| `POST /api/auth/logout` | No body; write rate limit. | Clears cookie and returns `{ ok: true }`. | Deletes the current session record if a valid session cookie is present. Authentication is not required to clear the cookie. |
+
+## Portfolio routes
+
+### Investments
+
+| Method and route | Access, query, and body | Success | Errors and side effects |
+| --- | --- | --- | --- |
+| `GET /api/deposits?ownerUserId=<id>` | Authenticated; accessible portfolio context. | JSON array of normalized investments, canonicalized against master data. | Includes soft-deleted records; the client filters them for normal views. Read-only. |
+| `POST /api/deposits?ownerUserId=<id>` | Owner or admin write access. JSON investment body described below. General write rate limit. | `201` normalized investment. | `400` validation/cash-integrity failure. Server assigns owner/actor IDs, strips client lineage/archive metadata, validates the projected portfolio, writes investment and audit as applicable. Not a transaction or concurrency lock. |
+| `PUT /api/deposits/:id?ownerUserId=<id>` | Owner or admin write access. Strict partial investment body. | Updated normalized investment. | `400` validation/cash-integrity failure; `404` missing investment. Merges omitted fields with stored values and validates required principal/dates after merge. ID, parent lineage, serial number, ownership, and archive state cannot be changed here; an unchanged `isDeleted` echo is ignored. Not a transaction or concurrency lock. |
+| `POST /api/deposits/:id/renew?ownerUserId=<id>` | Owner or admin write access. `{ closedInvestment, successorInvestment, salaryAllocations? }`; nested investment objects use the investment write schema. A salary allocation is `{ salarySavingId, amount }`. | `201` `{ parent, successor }`. | `400` invalid parent/successor/cash/salary assignment; `404` missing parent; `409` parent already closed or changed. Parent closure, successor creation, optional salary attribution, and corresponding audit entries are written in one MongoDB transaction. Capacity pre-check reads happen before the transaction. |
+| `POST /api/deposits/:id/archive?ownerUserId=<id>` | Owner or admin write access; no body. | Normalized archived investment (`isDeleted=true`, `deletedAt` set). Re-archiving returns the existing normalized document. | `404` missing; `409` if salary links or active child cash allocations depend on it. Soft delete, not physical removal. |
+| `DELETE /api/deposits/:id?ownerUserId=<id>` | Admin only; backup/restore rate limit. | `{ ok: true }`. | `404` missing; `409` when salary allocations still refer to the investment. Removes child cash allocations referencing the source, then physically deletes the investment and writes audit data. Cleanup and delete are not one transaction. |
+
+#### Investment request fields
+
+The base write schema is strict. Its fields are:
+
+`id`, `parentInvestmentId`, `srNo`, `bankName`, `branchCity`, `holderName`, `fundingSource`, `instrumentType`, `calculationFrequency`, `payoutMode`, `yearlyPayoutMonthDay`, `interestPayoutBeforeTds`, `interestPayoutAfterTds`, `interestPayoutSchedule`, `interestPayoutOverrides`, `accountNumber`, `tenureYears`, `tenureMonths`, `tenureDays`, `interestRate`, `principalAmount`, `investmentDate`, `maturityDate`, `closureDate`, `maturityBeforeTax`, `maturityAfterTax`, `totalInterestEarned`, `tdsPercent`, `tdsAmount`, `status`, `allocations`, `cashSettlements`, and `notes`.
+
+Most text/numeric fields are optional at the schema level; numeric values must be finite when supplied. Create requires a positive `principalAmount` and valid `investmentDate` and `maturityDate`. Investment and maturity dates use `YYYY-MM-DD`; maturity cannot precede investment. Selected amounts cannot be negative, `tdsPercent` must be 0–100, and supplied net maturity/payout/override values cannot exceed gross values. `allocations` items are `{ eventId, amount }` with positive amount. `cashSettlements` items are `{ eventId, amount, settledAt? }` with positive amount. `interestPayoutOverrides` use key `first` or `final` with optional gross/net amounts.
+
+The update is partial but the stored complete investment must still have valid positive principal and valid investment/maturity dates. Create/update schemas accept some ownership/archive metadata for compatibility, but sanitizers/route checks do not permit the client to set trusted owner or actor values. Create ignores `parentInvestmentId`; renewal is the lineage-creation route.
+
+### Salary savings, master data, and tax
+
+| Method and route | Access, query, and body | Success | Errors and side effects |
+| --- | --- | --- | --- |
+| `GET /api/salary-savings?ownerUserId=<id>` | Authenticated; accessible portfolio context. | Array of savings records enriched with investment labels and derived `unavailableAmount`, `investedAmount`, `historicalAmount`, and `remainingAmount`. | Read-shared access is allowed. |
+| `POST /api/salary-savings?ownerUserId=<id>` | Owner or admin write access. JSON salary body; general write limit. | `201` normalized savings record. | `400` invalid allocation/target; `409` duplicate owner/month. Writes to separate salary collection. |
+| `PUT /api/salary-savings/:id?ownerUserId=<id>` | Owner or admin write access. Same salary body. | Updated normalized record. | `400` invalid allocation/target; `404` missing; `409` duplicate owner/month. |
+| `GET /api/master-data?ownerUserId=<id>` | Authenticated; accessible portfolio context. | Normalized `{ owners, institutions, instrumentTypes }`. | For the portfolio owner, creates an empty master record if none exists; a shared read does not create one. |
+| `PUT /api/master-data?ownerUserId=<id>` | Owner or admin write access. JSON with optional `owners[]`, `institutions[]`, `instrumentTypes[]`; strict schema. General write limit. | Normalized master data plus `renameEffects`. | `400` when removing a referenced master value. Upserts master data, propagates renames, reconciles investment labels, and writes audit data; not a transaction. |
+| `GET /api/tax-estimation?fy=YYYY-YY&ownerUserId=<id>` | Authenticated; accessible portfolio context. `fy` optional, non-empty if supplied, max 12 characters. | `{ fy, ownerWiseSummary, consolidatedPortfolioSummary }`; summary totals include estimated interest paid/accrued, taxable interest, estimated TDS, and estimated additional liability. | Omits out-of-FY/insufficient-data investments. Uses simplified model; invalid FY labels are not strictly rejected. |
+
+Salary request body:
+
+```json
+{
+  "salaryMonth": "YYYY-MM",
+  "amount": 50000,
+  "unavailable": [{ "amount": 1000, "reason": "Expense" }],
+  "investmentAllocations": [{ "investmentId": "investment-id", "amount": 10000 }],
+  "notes": ""
+}
+```
+
+`salaryMonth` must be a calendar month; amount and child amounts must be positive. The sum of unavailable and current allocations cannot exceed the monthly amount. Investment links must refer to available investments in the same owner portfolio; closed investments are history only. Across savings records, active salary links cannot exceed an investment's principal. A unique owner/month index also protects against duplicate months.
+
+Master data bodies allow owners `{ id?, name, ownerType?, taxSlabRate?, aliases? }`, institutions `{ id?, name, branches?: [{ id?, name }] }`, and instrument types `{ id?, name }`. Names are required; the server normalizes/deduplicates. Owner type and slab values are not a full tax-law profile.
+
+## Sharing and administration
+
+| Method and route | Access, request, and success | Errors and side effects |
+| --- | --- | --- |
+| `GET /api/shares` | Authenticated regular user; no query. Returns `{ ownerShares, sharedWithMe }`. | Admin role is rejected by the regular-user guard. Reads active share records and related user display data. |
+| `POST /api/shares` | Authenticated regular user; JSON `{ guestEmail }`; write limit. Returns `201` with share ID, owner/guest IDs, display name, permission `read`, and status `active`. | `400` invalid/self email; `404` guest has not signed in. Upserts the owner's read share and writes audit data. |
+| `DELETE /api/shares/:id` | Authenticated regular user; owner of the share only; write limit. Returns `{ ok: true }`. | `404` missing/not owned. Deletes the share and writes audit data. |
+| `GET /api/admin/export-data?ownerUserId=<id>` | Authenticated admin; optional accessible owner context. | `{ deposits: [...] }` using normalized investment documents. Writes an audit record and returns JSON; this is not the portfolio backup workbook. |
+
+## Workbook import, backup, and restore
+
+| Method and route | Access, request, and success | Errors and side effects |
+| --- | --- | --- |
+| `POST /api/investment-import?dryRun=true&ownerUserId=<id>` | Owner or admin write access; multipart field `file` must be `.xlsx`. `dryRun` is optional and defaults to true. Import rate limit. | `400` missing/wrong file or parse error. A dry-run response includes counts, `hasErrors`, row errors, preview rows and proposed master changes; semantic row errors are returned in the preview rather than blocking its `200`. |
+| `POST /api/investment-import?dryRun=false&ownerUserId=<id>` | Same upload and access contract. | If validation has row errors, `422` with preview payload and no import. Otherwise `200` with imported count and master changes. Master-data upsert and investment insertion share a MongoDB transaction. |
+| `GET /api/data-backup/export?ownerUserId=<id>` | Owner or admin write access; no body. | `.xlsx` attachment. Reads investments, savings, and master data; creates empty master data if missing. Portfolio data only; no users, sessions, shares, or audit history. |
+| `POST /api/data-backup/preview?ownerUserId=<id>` | Owner or admin write access; multipart `.xlsx` field `file`; import rate limit. | `200` validation/preview payload including source and destination identity even when semantic `hasErrors` is true. `400` for missing/wrong file or parse exception. Does not restore. |
+| `POST /api/data-backup/restore?ownerUserId=<id>` | Owner or admin write access; multipart `.xlsx` field `file`; optional multipart `confirmSourceIdentity=true`; backup/restore rate limit. | `400` for parse/blocking validation issues; `409` if source identity differs/is unknown and confirmation is absent. Success returns message and summary. Revalidates, then transactionally replaces destination investments, salary savings, and master data and writes an audit record. |
+
+The import sheet and required columns are defined in `shared/investmentImport.js`. Backup workbook version 3 is written; versions 1, 2, and 3 are accepted. Version 1 without a salary sheet can preserve existing destination salary data if its references validate. Backup row owner IDs are not authoritative: restore ownership is taken from the authenticated portfolio context. Review the preview before restore; cash-integrity violations block restore.
+
+## Common status codes
+
+| Status | Typical causes |
+| --- | --- |
+| `400` | Zod validation, invalid workbook, financial/cash validation, invalid business-rule input |
+| `401` | Missing/invalid session for a protected route |
+| `403` | Portfolio inaccessible, read-only write attempt, role restriction, or rejected request origin |
+| `404` | Missing record, hidden detailed health/demo route, or unsupported resource |
+| `409` | Duplicate/closed renewal conflict, dependent archive/delete, or backup source confirmation required |
+| `422` | Confirmed import requested with row validation errors |
+| `429` | Route-class rate limit exceeded |
+| `500` | Unexpected server error; response is generic and includes a request ID |

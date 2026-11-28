@@ -14,7 +14,7 @@ process.env.SERVER_GOOGLE_CLIENT_ID = 'backup-sandbox.apps.example.test'
 process.env.SERVER_SESSION_SECRET = 'backup-sandbox-session-secret'
 process.env.SERVER_ALLOWED_ORIGINS = 'https://backup-sandbox.example.test'
 
-const { default: app } = await import('../server/index.js')
+const { default: app, buildBackupWorkbookBuffer } = await import('../server/index.js')
 const ownerUserId = '65f0000000000000000000a1'
 const sessionToken = 'synthetic-backup-sandbox-session'
 const sessionHash = createHmac('sha256', process.env.SERVER_SESSION_SECRET)
@@ -177,6 +177,28 @@ const syntheticSalarySaving = () => ({
   updatedAt: new Date('2026-04-04T10:00:00.000Z'),
 })
 
+const buildCashBackup = (deposits) => buildBackupWorkbookBuffer({
+  portfolioLabel: 'Synthetic Sandbox Owner',
+  ownerUserId,
+  deposits,
+  masterData: {
+    owners: [{
+      id: 'sandbox-owner',
+      name: 'Sandbox Owner',
+      aliases: [],
+      ownerType: 'Individual',
+      taxSlabRate: 20,
+    }],
+    institutions: [{
+      id: 'sandbox-bank',
+      name: 'Synthetic Bank',
+      branches: [{ id: 'sandbox-branch', name: 'Test Branch' }],
+    }],
+    instrumentTypes: [{ id: 'sandbox-fd', name: 'FD' }],
+  },
+  salarySavings: [],
+})
+
 test('sandbox exports, previews, replaces, and verifies a synthetic portfolio without MongoDB', async () => {
   store.deposits = [syntheticInvestment()]
   store.salarySavings = [syntheticSalarySaving()]
@@ -269,6 +291,97 @@ test('sandbox exports, previews, replaces, and verifies a synthetic portfolio wi
   assert.deepEqual(store.masterData.owners, before.masterData.owners)
   assert.equal(store.deposits.some((deposit) => deposit.id === 'destination-only-investment'), false)
   assert.equal(store.salarySavings.some((saving) => saving.id === 'destination-only-salary'), false)
+})
+
+test('sandbox previews and restores valid cash allocations using the authenticated owner', async () => {
+  const eventId = 'maturity:sandbox-cash-source'
+  const source = {
+    ...syntheticInvestment(),
+    id: 'sandbox-cash-source',
+    ownerUserId: 'untrusted-backup-owner',
+    investmentDate: '2024-01-01',
+    maturityDate: '2026-10-01',
+    closureDate: '2026-10-01',
+    status: 'Closed',
+    maturityBeforeTax: 11000,
+    maturityAfterTax: 10000,
+    allocations: [],
+    cashSettlements: [{ eventId, amount: 2000 }],
+  }
+  const destination = {
+    ...syntheticInvestment(),
+    id: 'sandbox-cash-destination',
+    ownerUserId: 'untrusted-backup-owner',
+    allocations: [{ eventId, amount: 8000 }],
+    cashSettlements: [],
+  }
+  const workbookBuffer = await buildCashBackup([source, destination])
+
+  const preview = await authenticatedRequest('post', route('/api/data-backup/preview'))
+    .set('Origin', 'https://backup-sandbox.example.test')
+    .attach('file', workbookBuffer, 'valid-cash-backup.xlsx')
+    .expect(200)
+  assert.equal(preview.body.hasErrors, false, preview.body.errors.join('; '))
+  assert.equal(preview.body.errors.some((message) => message.includes('Cash-integrity')), false)
+
+  await authenticatedRequest('post', route('/api/data-backup/restore'))
+    .set('Origin', 'https://backup-sandbox.example.test')
+    .field('confirmSourceIdentity', 'true')
+    .attach('file', workbookBuffer, 'valid-cash-backup.xlsx')
+    .expect(200)
+
+  assert.equal(store.deposits.every((deposit) => deposit.ownerUserId === ownerUserId), true)
+  assert.deepEqual(
+    store.deposits.find((deposit) => deposit.id === destination.id).allocations,
+    destination.allocations,
+  )
+})
+
+test('sandbox blocks over-capacity cash references during preview and restore', async () => {
+  const eventId = 'maturity:sandbox-over-capacity-source'
+  const source = {
+    ...syntheticInvestment(),
+    id: 'sandbox-over-capacity-source',
+    investmentDate: '2024-01-01',
+    maturityDate: '2026-10-01',
+    closureDate: '2026-10-01',
+    status: 'Closed',
+    maturityBeforeTax: 11000,
+    maturityAfterTax: 10000,
+    allocations: [],
+    cashSettlements: [{ eventId, amount: 6000 }],
+  }
+  const destination = {
+    ...syntheticInvestment(),
+    id: 'sandbox-over-capacity-destination',
+    allocations: [{ eventId, amount: 5000 }],
+    cashSettlements: [],
+  }
+  const workbookBuffer = await buildCashBackup([source, destination])
+  const before = clone({
+    deposits: store.deposits,
+    salarySavings: store.salarySavings,
+    masterData: store.masterData,
+  })
+
+  const preview = await authenticatedRequest('post', route('/api/data-backup/preview'))
+    .set('Origin', 'https://backup-sandbox.example.test')
+    .attach('file', workbookBuffer, 'over-capacity-cash-backup.xlsx')
+    .expect(200)
+  assert.equal(preview.body.hasErrors, true)
+  assert.ok(preview.body.errors.some((message) =>
+    message.includes('Cash-integrity error') && message.includes('over-consumed'),
+  ))
+
+  await authenticatedRequest('post', route('/api/data-backup/restore'))
+    .set('Origin', 'https://backup-sandbox.example.test')
+    .field('confirmSourceIdentity', 'true')
+    .attach('file', workbookBuffer, 'over-capacity-cash-backup.xlsx')
+    .expect(400)
+
+  assert.deepEqual(store.deposits, before.deposits)
+  assert.deepEqual(store.salarySavings, before.salarySavings)
+  assert.deepEqual(store.masterData, before.masterData)
 })
 
 test('sandbox rejects invalid backup uploads without changing portfolio data', async () => {
