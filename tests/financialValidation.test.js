@@ -13,6 +13,7 @@ const {
   depositWriteBodySchemaBase,
   depositCompleteUpdateBodySchema,
   depositUpdateBodySchema,
+  investmentRenewalBodySchema,
 } = createRequestSchemas({ z })
 
 const validInvestment = {
@@ -31,6 +32,20 @@ const validInvestment = {
   interestPayoutAfterTds: 1620,
   payoutMode: 'quarterly-fy',
   status: 'Open',
+}
+
+const validRenewal = {
+  closedInvestment: {
+    ...validInvestment,
+    status: 'Closed',
+    closureDate: '2027-03-01',
+  },
+  successorInvestment: {
+    ...validInvestment,
+    id: 'fd-2',
+    investmentDate: '2027-03-01',
+    maturityDate: '2028-03-01',
+  },
 }
 
 test('valid investment payload passes create and write schemas', () => {
@@ -162,6 +177,44 @@ test('merged partial update requires existing principal and dates while preservi
       { notes: 'Updated notes' },
     )).success, false)
   }
+})
+
+test('renewal requires complete valid financial records for both investments', () => {
+  assert.equal(investmentRenewalBodySchema.safeParse(validRenewal).success, true)
+
+  for (const investmentKey of ['closedInvestment', 'successorInvestment']) {
+    for (const field of ['principalAmount', 'investmentDate', 'maturityDate']) {
+      const payload = {
+        ...validRenewal,
+        [investmentKey]: { ...validRenewal[investmentKey] },
+      }
+      delete payload[investmentKey][field]
+      assert.equal(investmentRenewalBodySchema.safeParse(payload).success, false)
+    }
+
+    for (const [field, value] of [
+      ['principalAmount', Number.POSITIVE_INFINITY],
+      ['principalAmount', 0],
+      ['investmentDate', ''],
+      ['investmentDate', '2026-02-30'],
+      ['maturityDate', ''],
+      ['maturityDate', '2026-03-31'],
+    ]) {
+      const payload = {
+        ...validRenewal,
+        [investmentKey]: { ...validRenewal[investmentKey], [field]: value },
+      }
+      assert.equal(investmentRenewalBodySchema.safeParse(payload).success, false)
+    }
+  }
+
+  assert.equal(investmentRenewalBodySchema.safeParse({
+    ...validRenewal,
+    successorInvestment: {
+      ...validRenewal.successorInvestment,
+      maturityAfterTax: 107251,
+    },
+  }).success, false)
 })
 
 test('partial update merges existing gross and net maturity values', () => {

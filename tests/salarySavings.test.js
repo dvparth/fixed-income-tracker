@@ -1276,6 +1276,8 @@ test('renewal atomically carries selected amounts from multiple salary months an
   const parent = {
     id: 'investment-1',
     ownerUserId,
+    srNo: 12,
+    parentInvestmentId: 'trusted-parent',
     bankName: 'Test Bank',
     accountNumber: 'A-1',
     principalAmount: 1000,
@@ -1346,8 +1348,25 @@ test('renewal atomically carries selected amounts from multiple salary months an
     const response = await authenticatedRequest('post', `/api/deposits/${parent.id}/renew?ownerUserId=${ownerUserId}`)
       .set('Origin', 'https://app.example.test')
       .send({
-        closedInvestment: { id: parent.id, status: 'Closed', principalAmount: 1000 },
-        successorInvestment: { id: 'renewed-investment', status: 'Open', principalAmount: 500 },
+        closedInvestment: {
+          id: parent.id,
+          ownerUserId: 'untrusted-owner',
+          parentInvestmentId: 'untrusted-parent',
+          srNo: 99,
+          status: 'Closed',
+          principalAmount: 1000,
+          investmentDate: '2026-01-01',
+          maturityDate: '2027-01-01',
+        },
+        successorInvestment: {
+          id: 'renewed-investment',
+          ownerUserId: 'untrusted-owner',
+          parentInvestmentId: 'untrusted-parent',
+          status: 'Open',
+          principalAmount: 500,
+          investmentDate: '2027-01-01',
+          maturityDate: '2028-01-01',
+        },
         salaryAllocations: [
           { salarySavingId: sourceSavings[0].id, amount: 250 },
           { salarySavingId: sourceSavings[1].id, amount: 100 },
@@ -1357,7 +1376,11 @@ test('renewal atomically carries selected amounts from multiple salary months an
 
     assert.equal(transactionCount, 1)
     assert.equal(response.body.parent.status, 'Closed')
+    assert.equal(response.body.parent.ownerUserId, ownerUserId)
+    assert.equal(response.body.parent.parentInvestmentId, parent.parentInvestmentId)
+    assert.equal(response.body.parent.srNo, parent.srNo)
     assert.equal(response.body.successor.parentInvestmentId, parent.id)
+    assert.equal(response.body.successor.ownerUserId, ownerUserId)
     assert.deepEqual(sourceSavings.map((saving) => saving.investmentAllocations.at(-1)), [
       { id: sourceSavings[0].investmentAllocations.at(-1).id, investmentId: 'renewed-investment', amount: 250 },
       { id: sourceSavings[1].investmentAllocations.at(-1).id, investmentId: 'renewed-investment', amount: 100 },
@@ -1402,6 +1425,51 @@ test('renewal atomically carries selected amounts from multiple salary months an
   }
 })
 
+test('renewal rejects incomplete parent and successor financial records', async () => {
+  const validBody = {
+    closedInvestment: {
+      id: 'investment-1',
+      status: 'Closed',
+      principalAmount: 1000,
+      investmentDate: '2026-01-01',
+      maturityDate: '2027-01-01',
+    },
+    successorInvestment: {
+      id: 'renewal-incomplete',
+      status: 'Open',
+      principalAmount: 500,
+      investmentDate: '2027-01-01',
+      maturityDate: '2028-01-01',
+    },
+  }
+  const missingFields = [
+    ['closedInvestment', 'principalAmount'],
+    ['closedInvestment', 'investmentDate'],
+    ['closedInvestment', 'maturityDate'],
+    ['successorInvestment', 'principalAmount'],
+    ['successorInvestment', 'investmentDate'],
+    ['successorInvestment', 'maturityDate'],
+  ]
+
+  for (const [investmentKey, field] of missingFields) {
+    const body = {
+      ...validBody,
+      [investmentKey]: { ...validBody[investmentKey] },
+    }
+    delete body[investmentKey][field]
+
+    const response = await authenticatedRequest(
+      'post',
+      `/api/deposits/investment-1/renew?ownerUserId=${ownerUserId}`,
+    )
+      .set('Origin', 'https://app.example.test')
+      .send(body)
+      .expect(400)
+
+    assert.ok(response.body.issues.some((issue) => issue.path === `${investmentKey}.${field}`))
+  }
+})
+
 test('renewal rejects salary assignments above successor principal and parent attribution', async () => {
   assert.equal(mongoose.connection.readyState, 0, 'salary renewal tests must not connect to MongoDB')
   const previousSavings = storedSalarySavings.splice(0)
@@ -1417,8 +1485,20 @@ test('renewal rejects salary assignments above successor principal and parent at
     const overPrincipal = await authenticatedRequest('post', `/api/deposits/investment-1/renew?ownerUserId=${ownerUserId}`)
       .set('Origin', 'https://app.example.test')
       .send({
-        closedInvestment: { id: 'investment-1', status: 'Closed' },
-        successorInvestment: { id: 'renewal-rejected', status: 'Open', principalAmount: 200 },
+        closedInvestment: {
+          id: 'investment-1',
+          status: 'Closed',
+          principalAmount: 1000,
+          investmentDate: '2026-01-01',
+          maturityDate: '2027-01-01',
+        },
+        successorInvestment: {
+          id: 'renewal-rejected',
+          status: 'Open',
+          principalAmount: 200,
+          investmentDate: '2027-01-01',
+          maturityDate: '2028-01-01',
+        },
         salaryAllocations: [{ salarySavingId: 'renewal-source', amount: 300 }],
       })
       .expect(400)
@@ -1427,8 +1507,20 @@ test('renewal rejects salary assignments above successor principal and parent at
     const overParentAttribution = await authenticatedRequest('post', `/api/deposits/investment-1/renew?ownerUserId=${ownerUserId}`)
       .set('Origin', 'https://app.example.test')
       .send({
-        closedInvestment: { id: 'investment-1', status: 'Closed' },
-        successorInvestment: { id: 'renewal-rejected', status: 'Open', principalAmount: 600 },
+        closedInvestment: {
+          id: 'investment-1',
+          status: 'Closed',
+          principalAmount: 1000,
+          investmentDate: '2026-01-01',
+          maturityDate: '2027-01-01',
+        },
+        successorInvestment: {
+          id: 'renewal-rejected',
+          status: 'Open',
+          principalAmount: 600,
+          investmentDate: '2027-01-01',
+          maturityDate: '2028-01-01',
+        },
         salaryAllocations: [{ salarySavingId: 'renewal-source', amount: 600 }],
       })
       .expect(400)

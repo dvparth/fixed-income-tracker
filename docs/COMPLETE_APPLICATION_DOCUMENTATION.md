@@ -202,7 +202,7 @@ Archiving sets `isDeleted` and `deletedAt` rather than removing the document. Ar
 1. The UI collects investment details and user-entered actual maturity/payout amounts.
 2. The API validates the request, assigns portfolio ownership from the authenticated context, and checks all resulting same-portfolio allocations and settlements.
 3. New and ordinary updated investments are written after validation; these write paths do not use a MongoDB transaction.
-4. A renewal request closes the parent, creates a child with `parentInvestmentId`, and optionally creates successor salary links inside a MongoDB transaction. The cash/salary pre-checks include reads before that transaction; the transaction does not provide a portfolio-wide cash lock.
+4. A renewal request validates complete financial records for both the closed parent and successor, closes the parent, creates a child with server-assigned `parentInvestmentId`, and optionally creates successor salary links inside a MongoDB transaction. Ownership comes from the authenticated portfolio context. The cash/salary pre-checks include reads before that transaction; the transaction does not provide a portfolio-wide cash lock.
 5. Cash events are computed from source investments and payout schedules. Available amount is the eligible event's net amount minus allocations and settlements. An allocation can be less than principal; the remainder is not automatically attributed to an event.
 
 Maturity event cash uses the recorded `maturityAfterTax`. A closed investment with `closureDate` uses that as the effective event date; otherwise the contractual maturity date is used. A periodic event is eligible only when its scheduled date is due and it can be regenerated from the source payout schedule. Settlement entries must be stored on the source investment. Combined allocations plus settlements may not exceed eligible net event cash, subject to a small floating-point tolerance.
@@ -223,7 +223,7 @@ Restore replaces the destination owner's investments, salary savings and master 
 
 Principal, interest rate, maturity-before-TDS, maturity-after-TDS, payout values, and actual settlements are entered/imported records; YieldFlow does not retrieve bank statements or independently establish that those values were paid. The UI derives tenure, TDS difference/percentage, and some interest summaries. For example, `tdsAmount` is `max(maturityBeforeTax - maturityAfterTax, 0)`, and `tdsPercent` divides that difference by `max(maturityBeforeTax - principal, 0)`. These are record-derived fields, not proof of tax withheld.
 
-The persisted Mongo investment schema is intentionally flexible. API schemas enforce finite numeric values, positive principal on create, required valid investment/maturity dates on create, nonnegative selected amounts, and net-not-greater-than-gross checks where both values are present. Partial updates may omit essential fields; the server merges with stored data and validates the complete principal/date set. Early closure dates must not precede the investment date.
+The persisted Mongo investment schema is intentionally flexible. API schemas enforce finite numeric values, positive principal and valid investment/maturity dates on create and on both renewal records, nonnegative selected amounts, and net-not-greater-than-gross checks where both values are present. Partial updates may omit essential fields; the server merges with stored data and validates the complete principal/date set. Early closure dates must not precede the investment date.
 
 ### Interest payouts and maturity
 
@@ -346,8 +346,7 @@ These are observed implementation constraints, not features to silently imply:
 1. **Cash races:** portfolio cash integrity is checked in application code. New/update routes are not transactional locks; renewal pre-checks also happen before its write transaction. Concurrent requests can exceed a cash source despite individual validation. The reservation ledger is deferred.
 2. **Tax simplification and schedule difference:** the engine estimates accrued interest with a fixed 10% estimated TDS and owner-configured rate. It does not implement full tax law; its payout-date model differs from dashboard payout schedules as described above.
 3. **Financial-year query format:** `fy` is only checked for non-empty length. The parser takes the numeric first segment and otherwise falls back to the current calendar year; malformed values are not rejected as a strict `YYYY-YY` format.
-4. **Renewal completeness:** renewal's nested investment objects use the general write schema. Unlike ordinary create, that schema does not require principal and investment/maturity dates; the route checks parent/successor identity and other renewal rules but not the complete-create required-field refinements. The UI sends fuller records, but API-level completeness is not guaranteed.
-5. **Transaction availability:** renewal/import/restore depend on a MongoDB transaction-capable topology. Startup does not preflight transaction support.
-6. **Operational deployment:** only static Netlify frontend configuration is present; backend hosting and automated release/backup configuration are not defined here.
+4. **Transaction availability:** renewal/import/restore depend on a MongoDB transaction-capable topology. Startup does not preflight transaction support.
+5. **Operational deployment:** only static Netlify frontend configuration is present; backend hosting and automated release/backup configuration are not defined here.
 
 No separate product-owner rules document was found in the repository. Where financial product conventions are not explicit in stored fields or code, confirm the rule with the product owner rather than generalizing it to every bank.

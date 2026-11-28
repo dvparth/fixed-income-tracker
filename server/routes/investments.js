@@ -202,6 +202,13 @@ export const registerInvestmentRoutes = (app, dependencies) => {
 
     const closedInvestment = sanitizeDepositWritePayload(request.body.closedInvestment)
     const successorInvestment = sanitizeDepositWritePayload(request.body.successorInvestment)
+    for (const field of ['parentInvestmentId', 'srNo']) {
+      if (existingParent[field] === undefined || existingParent[field] === null) {
+        delete closedInvestment[field]
+      } else {
+        closedInvestment[field] = existingParent[field]
+      }
+    }
     if (closedInvestment.id !== parentInvestmentId || closedInvestment.status !== 'Closed') {
       response.status(400).json({ message: 'Renewal must close the selected parent investment.' })
       return

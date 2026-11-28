@@ -295,7 +295,7 @@ export const createRequestSchemas = ({ z }) => {
       })
     })
 
-  const depositCompleteUpdateBodySchema = depositWriteBodySchemaBase.safeExtend({
+  const depositCompleteInvestmentBodySchema = depositWriteBodySchemaBase.safeExtend({
     principalAmount: z.number().finite().positive(),
     investmentDate: z.string().refine(isValidDateOnly, 'Must be a valid date in YYYY-MM-DD format.'),
     maturityDate: z.string().refine(isValidDateOnly, 'Must be a valid date in YYYY-MM-DD format.'),
@@ -308,6 +308,8 @@ export const createRequestSchemas = ({ z }) => {
       })
     })
   })
+
+  const depositCompleteUpdateBodySchema = depositCompleteInvestmentBodySchema
 
   const depositCreateBodySchema = depositWriteBodySchemaBase.safeExtend({
     principalAmount: z.union([z.number().finite().positive(), z.literal('')]).optional(),
@@ -394,8 +396,8 @@ export const createRequestSchemas = ({ z }) => {
     }).strict()
   
   const investmentRenewalBodySchema = z.object({
-      closedInvestment: depositWriteBodySchema,
-      successorInvestment: depositWriteBodySchema,
+      closedInvestment: depositCompleteInvestmentBodySchema,
+      successorInvestment: depositCompleteInvestmentBodySchema,
       salaryAllocations: z.array(investmentRenewalAllocationSchema).optional(),
     }).strict()
   
