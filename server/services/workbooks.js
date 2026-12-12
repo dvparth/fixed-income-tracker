@@ -21,6 +21,12 @@ export const createWorkbookServices = (dependencies) => {
   } = dependencies
 
   const getWorksheetRows = (worksheet) => {
+    if (!worksheet) {
+      return []
+    }
+    if (worksheet.rowCount > 10001 || worksheet.columnCount > 100) {
+      throw new Error('Workbook worksheet exceeds supported size limits.')
+    }
     const headers = worksheet.getRow(1).values.slice(1).map((value) => String(value ?? '').trim())
     const rows = []
 
@@ -56,9 +62,31 @@ export const createWorkbookServices = (dependencies) => {
     return rows
   }
 
+  const validateWorkbookBuffer = (buffer) => {
+    if (!Buffer.isBuffer(buffer) || buffer.length < 4) {
+      throw new Error('The uploaded file is not a valid Excel workbook.')
+    }
+    if (buffer.length > 5 * 1024 * 1024) {
+      throw new Error('The uploaded workbook is too large.')
+    }
+    const signature = buffer.subarray(0, 4).toString('hex').toLowerCase()
+    if (!['504b0304', '504b0506', '504b0708'].includes(signature)) {
+      throw new Error('The uploaded file is not a valid Excel workbook.')
+    }
+  }
+
   const parseImportWorkbook = async (buffer) => {
+    validateWorkbookBuffer(buffer)
     const workbook = new ExcelJS.Workbook()
     await workbook.xlsx.load(buffer)
+    if (workbook.worksheets.length > 20) {
+      throw new Error('Workbook contains too many worksheets.')
+    }
+    for (const worksheet of workbook.worksheets) {
+      if (worksheet.rowCount > 10001 || worksheet.columnCount > 100) {
+        throw new Error('Workbook worksheet exceeds supported size limits.')
+      }
+    }
 
     const worksheet = workbook.getWorksheet(INVESTMENT_IMPORT_SHEET_NAME)
     if (!worksheet) {
@@ -228,7 +256,17 @@ export const createWorkbookServices = (dependencies) => {
     const headers = Object.keys(rows[0] || {})
     if (headers.length) {
       worksheet.addRow(headers)
-      rows.forEach((row) => worksheet.addRow(headers.map((header) => row[header] ?? '')))
+      rows.forEach((row) =>
+        worksheet.addRow(
+          headers.map((header) => {
+            const value = row[header] ?? ''
+            if (typeof value === 'string' && /^[=+\-@]/.test(value)) {
+              return `'${value}`
+            }
+            return value
+          }),
+        ),
+      )
     }
     return worksheet
   }
@@ -346,8 +384,17 @@ export const createWorkbookServices = (dependencies) => {
       .filter(Boolean)
 
   const parseBackupWorkbook = async (buffer) => {
+    validateWorkbookBuffer(buffer)
     const workbook = new ExcelJS.Workbook()
     await workbook.xlsx.load(buffer)
+    if (workbook.worksheets.length > 20) {
+      throw new Error('Workbook contains too many worksheets.')
+    }
+    for (const worksheet of workbook.worksheets) {
+      if (worksheet.rowCount > 10001 || worksheet.columnCount > 100) {
+        throw new Error('Workbook worksheet exceeds supported size limits.')
+      }
+    }
 
     const metadataRows = getBackupSheetRows(workbook, BACKUP_SHEETS.metadata)
     const ownerRows = getBackupSheetRows(workbook, BACKUP_SHEETS.owners)

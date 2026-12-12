@@ -8,8 +8,10 @@ process.env.SERVER_DISABLE_START = 'true'
 process.env.SERVER_MONGO_URI = process.env.SERVER_MONGO_URI || 'mongodb://localhost:27017/YieldFlowTest'
 process.env.SERVER_GOOGLE_CLIENT_ID =
   process.env.SERVER_GOOGLE_CLIENT_ID || 'test-client.apps.googleusercontent.com'
-process.env.SERVER_SESSION_SECRET = process.env.SERVER_SESSION_SECRET || 'test-session-secret'
+process.env.SERVER_SESSION_SECRET =
+  process.env.SERVER_SESSION_SECRET || 'test-session-secret-at-least-32-characters'
 process.env.SERVER_ALLOWED_ORIGINS = 'https://app.example.test'
+process.env.SERVER_SESSION_COOKIE_NAME = '__Host-yieldflow_session'
 process.env.SERVER_CSRF_STRICT_ORIGIN = 'true'
 process.env.SERVER_AUTH_RATE_LIMIT_MAX = '1'
 process.env.SERVER_RATE_LIMIT_WINDOW_MS = '60000'
@@ -105,7 +107,7 @@ test('production startup fails when SERVER_ALLOWED_ORIGINS is missing', () => {
         SERVER_ALLOWED_ORIGINS: '',
         SERVER_MONGO_URI: 'mongodb://localhost:27017/YieldFlowTest',
         SERVER_GOOGLE_CLIENT_ID: 'test-client.apps.googleusercontent.com',
-        SERVER_SESSION_SECRET: 'test-session-secret',
+        SERVER_SESSION_SECRET: 'test-session-secret-at-least-32-characters',
       },
       encoding: 'utf8',
     },
@@ -113,4 +115,38 @@ test('production startup fails when SERVER_ALLOWED_ORIGINS is missing', () => {
 
   assert.notEqual(result.status, 0)
   assert.match(`${result.stderr}\n${result.stdout}`, /SERVER_ALLOWED_ORIGINS is required/)
+})
+
+test('production startup rejects weak session secrets', () => {
+  const result = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e', "await import('./server/index.js')"],
+    {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        NODE_ENV: 'production',
+        SERVER_DISABLE_START: 'true',
+        SERVER_ALLOWED_ORIGINS: 'https://app.example.test',
+        SERVER_MONGO_URI: 'mongodb://localhost:27017/YieldFlowTest',
+        SERVER_GOOGLE_CLIENT_ID: 'test-client.apps.googleusercontent.com',
+        SERVER_SESSION_SECRET: 'short',
+        SERVER_COOKIE_SECURE: 'true',
+      },
+      encoding: 'utf8',
+    },
+  )
+
+  assert.notEqual(result.status, 0)
+  assert.match(`${result.stderr}\n${result.stdout}`, /at least 32 characters/)
+})
+
+test('malformed cookie values are ignored safely', async () => {
+  const response = await request(app)
+    .get('/api/auth/session')
+    .set('Origin', allowedOrigin)
+    .set('Cookie', '__Host-yieldflow_session=%E0%A4%A')
+    .expect(200)
+
+  assert.equal(response.body.authenticated, false)
 })

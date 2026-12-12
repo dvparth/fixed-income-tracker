@@ -371,16 +371,9 @@ export const createCoreServices = (dependencies) => {
 
   const normalizeSystemRole = (user) => {
     const email = String(user?.email || '').trim().toLowerCase()
-    const storedRole = String(user?.systemRole || '').trim()
-
-    if (adminEmails.has(email) || storedRole === 'admin') {
+    if (adminEmails.has(email)) {
       return 'admin'
     }
-
-    if (storedRole === 'user') {
-      return 'user'
-    }
-
     return 'user'
   }
 
@@ -725,7 +718,12 @@ export const createCoreServices = (dependencies) => {
         }
 
         const key = part.slice(0, separatorIndex).trim()
-        const value = decodeURIComponent(part.slice(separatorIndex + 1).trim())
+        let value
+        try {
+          value = decodeURIComponent(part.slice(separatorIndex + 1).trim())
+        } catch {
+          return cookies
+        }
         cookies[key] = value
         return cookies
       }, {})
@@ -736,9 +734,10 @@ export const createCoreServices = (dependencies) => {
   const createSessionToken = () => crypto.randomBytes(32).toString('base64url')
 
   const setSessionCookie = (response, token) => {
+    const cookieName = SESSION_COOKIE_NAME
     response.setHeader(
       'Set-Cookie',
-      `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=${normalizedCookieSameSite}; Max-Age=${Math.floor(
+      `${cookieName}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=${normalizedCookieSameSite}; Max-Age=${Math.floor(
         SESSION_TTL_MS / 1000,
       )}${cookieSecure ? '; Secure' : ''}`,
     )
@@ -1055,20 +1054,37 @@ export const createCoreServices = (dependencies) => {
       throw new Error('Google credential is required')
     }
 
-    const response = await fetch(
-      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
-    )
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 5000)
+    let response
+    try {
+      response = await fetch(
+        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
+        { signal: controller.signal },
+      )
+    } finally {
+      clearTimeout(timeout)
+    }
     const payload = await response.json().catch(() => null)
 
     if (!response.ok || !payload) {
       throw new Error(payload?.error_description || 'Google authentication failed')
     }
 
+    if (!['accounts.google.com', 'https://accounts.google.com'].includes(String(payload.iss || ''))) {
+      throw new Error('Google token issuer mismatch')
+    }
     if (payload.aud !== googleClientId) {
       throw new Error('Google client id mismatch')
     }
-
-    if (!payload.email || payload.email_verified !== 'true') {
+    const expiresAt = Number(payload.exp)
+    if (!Number.isFinite(expiresAt) || expiresAt * 1000 <= Date.now()) {
+      throw new Error('Google credential has expired')
+    }
+    if (!payload.sub || typeof payload.sub !== 'string') {
+      throw new Error('Google subject is required')
+    }
+    if (!payload.email || !['true', true].includes(payload.email_verified)) {
       throw new Error('Verified Google email is required')
     }
 
@@ -1414,6 +1430,9 @@ export const createCoreServices = (dependencies) => {
     metadata = null,
     session = null,
   }) => {
+    if (mongoose.connection.readyState !== 1) {
+      return
+    }
     const isHighRisk = HIGH_RISK_ACTIONS.has(action)
     if (actor?.systemRole !== 'admin' && !isHighRisk) {
       return
@@ -1458,13 +1477,14 @@ export const createCoreServices = (dependencies) => {
     deletedDeposit,
     ownerUserId,
     actor,
+    session,
   }) => {
     const isDeletedFundingEvent = getFundingEventMatcherForDeposit(deletedDeposit.id)
 
     const siblingDeposits = await Deposit.find({
       ownerUserId,
       id: { $ne: deletedDeposit.id },
-    }).lean()
+    }).session(session).lean()
 
     const updatedChildren = []
 
@@ -1489,7 +1509,7 @@ export const createCoreServices = (dependencies) => {
             updatedByUserId: actor.id,
           },
         },
-        { new: true, upsert: false },
+        { new: true, upsert: false, session },
       ).lean()
 
       if (!updated) {

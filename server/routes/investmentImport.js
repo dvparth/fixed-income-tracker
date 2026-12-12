@@ -38,14 +38,21 @@ export const registerInvestmentImportRoutes = (app, dependencies) => {
         response.status(400).json({ message: 'Only .xlsx files are supported.' })
         return
       }
+      if (
+        request.file.mimetype &&
+        !['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip'].includes(request.file.mimetype)
+      ) {
+        response.status(400).json({ message: 'Invalid workbook content type.' })
+        return
+      }
 
       const dryRun = String(request.query.dryRun || 'true').trim().toLowerCase() !== 'false'
       let rows
 
       try {
         rows = (await parseImportWorkbook(request.file.buffer)).rows
-      } catch (error) {
-        response.status(400).json({ message: error.message })
+      } catch {
+        response.status(400).json({ message: 'The workbook could not be parsed safely.' })
         return
       }
       const existingDeposits = (

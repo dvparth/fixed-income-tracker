@@ -34,35 +34,83 @@ export const registerInvestmentRoutes = (app, dependencies) => {
     if (!depositPayload.id) {
       depositPayload.id = `fd-${crypto.randomUUID()}`
     }
-    const existingDeposits = (
-      await Deposit.find({ ownerUserId: request.portfolioContext.ownerUserId }).lean()
-    ).map(normalizeDepositDoc)
-    const resultingDeposits = [
-      ...existingDeposits,
-      {
-        ...depositPayload,
-        id: depositPayload.id || `fd-${crypto.randomUUID()}`,
+    let created
+    if (mongoose.connection.readyState === 1) {
+      const session = await mongoose.startSession()
+      try {
+        await session.withTransaction(async () => {
+        const existingDeposits = (
+          await Deposit.find({ ownerUserId: request.portfolioContext.ownerUserId }).session(session).lean()
+        ).map(normalizeDepositDoc)
+        const resultingDeposits = [
+          ...existingDeposits,
+          {
+            ...depositPayload,
+            id: depositPayload.id || `fd-${crypto.randomUUID()}`,
+            ownerUserId: request.portfolioContext.ownerUserId,
+          },
+        ]
+        const cashValidation = validatePortfolioCashIntegrity({
+          deposits: resultingDeposits,
+          ownerUserId: request.portfolioContext.ownerUserId,
+        })
+        if (!cashValidation.valid) {
+          const error = new Error('Cash allocation validation failed')
+          error.statusCode = 400
+          error.issues = cashValidation.issues
+          throw error
+        }
+        ;[created] = await Deposit.create([{
+          ...depositPayload,
+          ownerUserId: request.portfolioContext.ownerUserId,
+          createdByUserId: request.sessionUser.id,
+          updatedByUserId: request.sessionUser.id,
+        }], { session })
+        })
+      } catch (error) {
+        if (error?.statusCode === 400) {
+          response.status(400).json({
+            message: error.message,
+            requestId: request.requestId,
+            issues: error.issues || [],
+          })
+          return
+        }
+        throw error
+      } finally {
+        await session.endSession()
+      }
+    } else {
+      const existingDeposits = (
+        await Deposit.find({ ownerUserId: request.portfolioContext.ownerUserId }).lean()
+      ).map(normalizeDepositDoc)
+      const resultingDeposits = [
+        ...existingDeposits,
+        {
+          ...depositPayload,
+          id: depositPayload.id,
+          ownerUserId: request.portfolioContext.ownerUserId,
+        },
+      ]
+      const cashValidation = validatePortfolioCashIntegrity({
+        deposits: resultingDeposits,
         ownerUserId: request.portfolioContext.ownerUserId,
-      },
-    ]
-    const cashValidation = validatePortfolioCashIntegrity({
-      deposits: resultingDeposits,
-      ownerUserId: request.portfolioContext.ownerUserId,
-    })
-    if (!cashValidation.valid) {
-      response.status(400).json({
-        message: 'Cash allocation validation failed',
-        requestId: request.requestId,
-        issues: cashValidation.issues,
       })
-      return
+      if (!cashValidation.valid) {
+        response.status(400).json({
+          message: 'Cash allocation validation failed',
+          requestId: request.requestId,
+          issues: cashValidation.issues,
+        })
+        return
+      }
+      created = await Deposit.create({
+        ...depositPayload,
+        ownerUserId: request.portfolioContext.ownerUserId,
+        createdByUserId: request.sessionUser.id,
+        updatedByUserId: request.sessionUser.id,
+      })
     }
-    const created = await Deposit.create({
-      ...depositPayload,
-      ownerUserId: request.portfolioContext.ownerUserId,
-      createdByUserId: request.sessionUser.id,
-      updatedByUserId: request.sessionUser.id,
-    })
 
     await writeAdminAuditLog({
       actor: request.sessionUser,
@@ -142,35 +190,88 @@ export const registerInvestmentRoutes = (app, dependencies) => {
       })
       return
     }
-    const portfolioDeposits = (
-      await Deposit.find({ ownerUserId: request.portfolioContext.ownerUserId }).lean()
-    ).map(normalizeDepositDoc)
-    const resultingPortfolio = portfolioDeposits.map((deposit) =>
-      String(deposit.id) === String(existing.id)
-        ? { ...deposit, ...depositPayload, id: existing.id, ownerUserId: request.portfolioContext.ownerUserId }
-        : deposit,
-    )
-    const cashValidation = validatePortfolioCashIntegrity({
-      deposits: resultingPortfolio,
-      ownerUserId: request.portfolioContext.ownerUserId,
-    })
-    if (!cashValidation.valid) {
-      response.status(400).json({
-        message: 'Cash allocation validation failed',
-        requestId: request.requestId,
-        issues: cashValidation.issues,
-      })
-      return
-    }
-    const updated = await Deposit.findOneAndUpdate(
-      buildUpdateQuery(request.params.id, request.portfolioContext.ownerUserId),
-      {
-        ...depositPayload,
+    let updated
+    if (mongoose.connection.readyState === 1) {
+      const session = await mongoose.startSession()
+      try {
+        await session.withTransaction(async () => {
+          const portfolioDeposits = (
+            await Deposit.find({ ownerUserId: request.portfolioContext.ownerUserId }).session(session).lean()
+          ).map(normalizeDepositDoc)
+          const resultingPortfolio = portfolioDeposits.map((deposit) =>
+            String(deposit.id) === String(existing.id)
+              ? { ...deposit, ...depositPayload, id: existing.id, ownerUserId: request.portfolioContext.ownerUserId }
+              : deposit,
+          )
+          const cashValidation = validatePortfolioCashIntegrity({
+            deposits: resultingPortfolio,
+            ownerUserId: request.portfolioContext.ownerUserId,
+          })
+          if (!cashValidation.valid) {
+            const error = new Error('Cash allocation validation failed')
+            error.statusCode = 400
+            error.issues = cashValidation.issues
+            throw error
+          }
+          updated = await Deposit.findOneAndUpdate(
+            buildUpdateQuery(request.params.id, request.portfolioContext.ownerUserId),
+            {
+              ...depositPayload,
+              ownerUserId: request.portfolioContext.ownerUserId,
+              updatedByUserId: request.sessionUser.id,
+            },
+            { new: true, upsert: false, runValidators: true, session },
+          ).lean()
+          if (!updated) {
+            const error = new Error('Deposit not found')
+            error.statusCode = 404
+            throw error
+          }
+        })
+      } catch (error) {
+        if (error?.statusCode === 400) {
+          response.status(400).json({
+            message: error.message,
+            requestId: request.requestId,
+            issues: error.issues || [],
+          })
+          return
+        }
+        throw error
+      } finally {
+        await session.endSession()
+      }
+    } else {
+      const portfolioDeposits = (
+        await Deposit.find({ ownerUserId: request.portfolioContext.ownerUserId }).lean()
+      ).map(normalizeDepositDoc)
+      const resultingPortfolio = portfolioDeposits.map((deposit) =>
+        String(deposit.id) === String(existing.id)
+          ? { ...deposit, ...depositPayload, id: existing.id, ownerUserId: request.portfolioContext.ownerUserId }
+          : deposit,
+      )
+      const cashValidation = validatePortfolioCashIntegrity({
+        deposits: resultingPortfolio,
         ownerUserId: request.portfolioContext.ownerUserId,
-        updatedByUserId: request.sessionUser.id,
-      },
-      { new: true, upsert: false },
-    ).lean()
+      })
+      if (!cashValidation.valid) {
+        response.status(400).json({
+          message: 'Cash allocation validation failed',
+          requestId: request.requestId,
+          issues: cashValidation.issues,
+        })
+        return
+      }
+      updated = await Deposit.findOneAndUpdate(
+        buildUpdateQuery(request.params.id, request.portfolioContext.ownerUserId),
+        {
+          ...depositPayload,
+          ownerUserId: request.portfolioContext.ownerUserId,
+          updatedByUserId: request.sessionUser.id,
+        },
+        { new: true, upsert: false, runValidators: true },
+      ).lean()
+    }
 
     await writeAdminAuditLog({
       actor: request.sessionUser,
@@ -467,7 +568,6 @@ export const registerInvestmentRoutes = (app, dependencies) => {
         return
       }
 
-      const normalizedExisting = normalizeDepositDoc(existing)
       const salaryLinks = await SalarySaving.countDocuments({
         ownerUserId: request.portfolioContext.ownerUserId,
         'investmentAllocations.investmentId': request.params.id,
@@ -478,28 +578,78 @@ export const registerInvestmentRoutes = (app, dependencies) => {
         })
         return
       }
-      const cleanedChildren = await removeFundingLinksForDeletedDeposit({
-        deletedDeposit: normalizedExisting,
-        ownerUserId: request.portfolioContext.ownerUserId,
-        actor: request.sessionUser,
-      })
-
-      await Deposit.deleteOne({
-        id: request.params.id,
-        ownerUserId: request.portfolioContext.ownerUserId,
-      })
-
-      await writeAdminAuditLog({
-        actor: request.sessionUser,
-        action: 'admin.investment.delete',
-        targetType: 'investment',
-        targetRecordId: request.params.id,
-        targetOwnerUserId: request.portfolioContext.ownerUserId,
-        before: normalizedExisting,
-        metadata: {
-          cleanedFundingLinks: cleanedChildren,
-        },
-      })
+      let cleanedChildren = []
+      if (mongoose.connection.readyState === 1) {
+        const session = await mongoose.startSession()
+        try {
+          await session.withTransaction(async () => {
+            const lockedExisting = await Deposit.findOne(
+              buildUpdateQuery(request.params.id, request.portfolioContext.ownerUserId),
+              null,
+              { session },
+            ).lean()
+            if (!lockedExisting) {
+              const error = new Error('Deposit not found')
+              error.statusCode = 404
+              throw error
+            }
+            const lockedSalaryLinks = await SalarySaving.countDocuments({
+              ownerUserId: request.portfolioContext.ownerUserId,
+              'investmentAllocations.investmentId': request.params.id,
+            }).session(session)
+            if (lockedSalaryLinks > 0) {
+              const error = new Error('Cannot permanently delete this investment while it is linked to salary savings.')
+              error.statusCode = 409
+              throw error
+            }
+            cleanedChildren = await removeFundingLinksForDeletedDeposit({
+              deletedDeposit: normalizeDepositDoc(lockedExisting),
+              ownerUserId: request.portfolioContext.ownerUserId,
+              actor: request.sessionUser,
+              session,
+            })
+            await Deposit.deleteOne({
+              id: request.params.id,
+              ownerUserId: request.portfolioContext.ownerUserId,
+            }, { session })
+            await writeAdminAuditLog({
+              actor: request.sessionUser,
+              action: 'admin.investment.delete',
+              targetType: 'investment',
+              targetRecordId: request.params.id,
+              targetOwnerUserId: request.portfolioContext.ownerUserId,
+              before: normalizeDepositDoc(lockedExisting),
+              metadata: {
+                cleanedFundingLinks: cleanedChildren,
+              },
+              session,
+            })
+          })
+        } finally {
+          await session.endSession()
+        }
+      } else {
+        cleanedChildren = await removeFundingLinksForDeletedDeposit({
+          deletedDeposit: normalizeDepositDoc(existing),
+          ownerUserId: request.portfolioContext.ownerUserId,
+          actor: request.sessionUser,
+        })
+        await Deposit.deleteOne({
+          id: request.params.id,
+          ownerUserId: request.portfolioContext.ownerUserId,
+        })
+        await writeAdminAuditLog({
+          actor: request.sessionUser,
+          action: 'admin.investment.delete',
+          targetType: 'investment',
+          targetRecordId: request.params.id,
+          targetOwnerUserId: request.portfolioContext.ownerUserId,
+          before: normalizeDepositDoc(existing),
+          metadata: {
+            cleanedFundingLinks: cleanedChildren,
+          },
+        })
+      }
 
       response.json({ ok: true })
     },

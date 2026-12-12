@@ -17,8 +17,10 @@ process.env.SERVER_DISABLE_START = 'true'
 process.env.SERVER_MONGO_URI = process.env.SERVER_MONGO_URI || 'mongodb://localhost:27017/YieldFlowTest'
 process.env.SERVER_GOOGLE_CLIENT_ID =
   process.env.SERVER_GOOGLE_CLIENT_ID || 'test-client.apps.googleusercontent.com'
-process.env.SERVER_SESSION_SECRET = 'salary-test-session-secret'
+process.env.SERVER_SESSION_SECRET = 'salary-test-session-secret-at-least-32-characters'
 process.env.SERVER_ALLOWED_ORIGINS = 'https://app.example.test'
+process.env.SERVER_SESSION_COOKIE_NAME = '__Host-yieldflow_session'
+process.env.SERVER_ADMIN_EMAILS = 'owner@example.test'
 
 const {
   default: app,
@@ -43,7 +45,7 @@ const testInvestments = [
 ]
 const storedSalarySavings = []
 const authenticatedRequest = (method, path) => request(app)[method](path)
-  .set('Cookie', `yieldflow_session=${encodeURIComponent(sessionToken)}`)
+  .set('Cookie', `__Host-yieldflow_session=${encodeURIComponent(sessionToken)}`)
 
 mongoose.model('YieldflowSession').findOne = () => ({
   lean: async () => ({ _id: 'session-id', userId: ownerUserId, expiresAt: new Date(Date.now() + 60_000) }),

@@ -3,6 +3,7 @@ export const registerPortfolioRoutes = (app, dependencies) => {
     Deposit,
     MasterData,
     SalarySaving,
+    mongoose,
     buildBranchRenameEffects,
     buildMasterRenameMap,
     buildTaxEstimationInvestmentInput,
@@ -204,13 +205,31 @@ export const registerPortfolioRoutes = (app, dependencies) => {
   app.post('/api/salary-savings', writeRateLimiter, requireAuth, validateRequest(ownerScopedQuerySchema, 'query'), resolvePortfolioContext, requirePortfolioWriteAccess, validateRequest(salarySavingBodySchema), async (request, response) => {
     try {
       const payload = await sanitizeSalarySavingPayload(request.body, request.portfolioContext.ownerUserId)
-      const created = await SalarySaving.create({
-        ...payload,
-        id: `salary-${crypto.randomUUID()}`,
-        ownerUserId: request.portfolioContext.ownerUserId,
-        createdByUserId: request.sessionUser.id,
-        updatedByUserId: request.sessionUser.id,
-      })
+      let created
+      if (mongoose.connection.readyState === 1) {
+        const session = await mongoose.startSession()
+        try {
+          await session.withTransaction(async () => {
+            ;[created] = await SalarySaving.create([{
+              ...payload,
+              id: `salary-${crypto.randomUUID()}`,
+              ownerUserId: request.portfolioContext.ownerUserId,
+              createdByUserId: request.sessionUser.id,
+              updatedByUserId: request.sessionUser.id,
+            }], { session })
+          })
+        } finally {
+          await session.endSession()
+        }
+      } else {
+        created = await SalarySaving.create({
+          ...payload,
+          id: `salary-${crypto.randomUUID()}`,
+          ownerUserId: request.portfolioContext.ownerUserId,
+          createdByUserId: request.sessionUser.id,
+          updatedByUserId: request.sessionUser.id,
+        })
+      }
       response.status(201).json(await normalizeSalarySavingForOwner(created.toObject(), request.portfolioContext.ownerUserId))
     } catch (error) {
       response.status(error?.code === 11000 ? 409 : 400).json({ message: error?.code === 11000 ? 'A savings record already exists for this month.' : error.message })
@@ -220,11 +239,27 @@ export const registerPortfolioRoutes = (app, dependencies) => {
   app.put('/api/salary-savings/:id', writeRateLimiter, requireAuth, validateRequest(idParamSchema, 'params'), validateRequest(ownerScopedQuerySchema, 'query'), resolvePortfolioContext, requirePortfolioWriteAccess, validateRequest(salarySavingBodySchema), async (request, response) => {
     try {
       const payload = await sanitizeSalarySavingPayload(request.body, request.portfolioContext.ownerUserId, request.params.id)
-      const updated = await SalarySaving.findOneAndUpdate(
-        { id: request.params.id, ownerUserId: request.portfolioContext.ownerUserId },
-        { ...payload, updatedByUserId: request.sessionUser.id },
-        { new: true },
-      ).lean()
+      let updated
+      if (mongoose.connection.readyState === 1) {
+        const session = await mongoose.startSession()
+        try {
+          await session.withTransaction(async () => {
+            updated = await SalarySaving.findOneAndUpdate(
+              { id: request.params.id, ownerUserId: request.portfolioContext.ownerUserId },
+              { ...payload, updatedByUserId: request.sessionUser.id },
+              { new: true, runValidators: true, session },
+            ).lean()
+          })
+        } finally {
+          await session.endSession()
+        }
+      } else {
+        updated = await SalarySaving.findOneAndUpdate(
+          { id: request.params.id, ownerUserId: request.portfolioContext.ownerUserId },
+          { ...payload, updatedByUserId: request.sessionUser.id },
+          { new: true, runValidators: true },
+        ).lean()
+      }
       if (!updated) {
         response.status(404).json({ message: 'Salary savings record not found' })
         return

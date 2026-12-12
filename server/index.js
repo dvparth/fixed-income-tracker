@@ -113,8 +113,21 @@ if (!sessionSecret) {
   throw new Error('SERVER_SESSION_SECRET is missing from the environment')
 }
 
-const SESSION_COOKIE_NAME =
+if (isProduction && sessionSecret.length < 32) {
+  throw new Error('SERVER_SESSION_SECRET must contain at least 32 characters in production')
+}
+
+if (isProduction && cookieSecure !== true) {
+  throw new Error('SERVER_COOKIE_SECURE=true is required in production')
+}
+
+const configuredSessionCookieName =
   String(process.env.SERVER_SESSION_COOKIE_NAME || '').trim() || 'yieldflow_session'
+const SESSION_COOKIE_NAME = isProduction
+  ? (configuredSessionCookieName.startsWith('__Host-')
+      ? configuredSessionCookieName
+      : `__Host-${configuredSessionCookieName}`)
+  : configuredSessionCookieName
 const SESSION_TTL_MS =
   1000 * 60 * 60 * 24 * parsePositiveNumberEnv(process.env.SERVER_SESSION_TTL_DAYS, 30)
 const UPLOAD_MAX_BYTES =

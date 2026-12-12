@@ -75,6 +75,13 @@ export const registerBackupRoutes = (app, dependencies) => {
         response.status(400).json({ message: 'Only .xlsx backup files are supported.' })
         return
       }
+      if (
+        request.file.mimetype &&
+        !['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip'].includes(request.file.mimetype)
+      ) {
+        response.status(400).json({ message: 'Invalid workbook content type.' })
+        return
+      }
 
       try {
         const parsed = await parseBackupWorkbook(request.file.buffer)
@@ -99,9 +106,9 @@ export const registerBackupRoutes = (app, dependencies) => {
           ),
           ...validation,
         })
-      } catch (error) {
+      } catch {
         response.status(400).json({
-          message: error.message,
+          message: 'The backup workbook could not be parsed safely.',
         })
       }
     },
@@ -125,6 +132,13 @@ export const registerBackupRoutes = (app, dependencies) => {
         response.status(400).json({ message: 'Only .xlsx backup files are supported.' })
         return
       }
+      if (
+        request.file.mimetype &&
+        !['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip'].includes(request.file.mimetype)
+      ) {
+        response.status(400).json({ message: 'Invalid workbook content type.' })
+        return
+      }
 
       let validation
       let existingSalarySavings
@@ -138,9 +152,9 @@ export const registerBackupRoutes = (app, dependencies) => {
           existingSalarySavings: parsed.salarySavingsSheetPresent ? [] : existingSalarySavings,
           authenticatedOwnerUserId: request.portfolioContext.ownerUserId,
         })
-      } catch (error) {
+      } catch {
         response.status(400).json({
-          message: error.message,
+          message: 'The backup workbook could not be parsed safely.',
         })
         return
       }
@@ -189,8 +203,8 @@ export const registerBackupRoutes = (app, dependencies) => {
           return {
             ...snapshot,
             ownerUserId: request.portfolioContext.ownerUserId,
-            createdByUserId: String(snapshot.createdByUserId || request.sessionUser.id),
-            updatedByUserId: String(snapshot.updatedByUserId || request.sessionUser.id),
+            createdByUserId: request.sessionUser.id,
+            updatedByUserId: request.sessionUser.id,
           }
         })
 
@@ -206,8 +220,8 @@ export const registerBackupRoutes = (app, dependencies) => {
           return {
             ...snapshot,
             ownerUserId: request.portfolioContext.ownerUserId,
-            createdByUserId: String(snapshot.createdByUserId || request.sessionUser.id),
-            updatedByUserId: String(snapshot.updatedByUserId || request.sessionUser.id),
+            createdByUserId: request.sessionUser.id,
+            updatedByUserId: request.sessionUser.id,
           }
         })
         if (restoredSalarySavings.length > 0) {

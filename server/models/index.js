@@ -72,7 +72,7 @@ const sessionSchema = new mongoose.Schema(
   {
     tokenHash: { type: String, required: true, unique: true, index: true },
     userId: { type: String, required: true, index: true },
-    expiresAt: { type: Date, required: true, index: true },
+    expiresAt: { type: Date, required: true, expires: 0, index: true },
     lastSeenAt: { type: Date, default: Date.now },
   },
   {
