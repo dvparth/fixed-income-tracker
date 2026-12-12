@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
+import { PassThrough, Readable } from 'node:stream'
 import test from 'node:test'
 import mongoose from 'mongoose'
 import request from 'supertest'
@@ -169,6 +170,27 @@ test('investment import parser reads xlsx rows and preserves date and numeric ce
     'Investment Date': new Date('2026-04-01T00:00:00.000Z'),
     'Principal Amount': 1000,
   }])
+})
+
+test('ExcelJS streaming reader and writer remain compatible with patched archive dependencies', async () => {
+  const output = new PassThrough()
+  output.resume()
+  const writer = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: output })
+  writer.addWorksheet('Compatibility').addRow(['stream round trip']).commit()
+  await writer.commit()
+
+  const standardWorkbook = new ExcelJS.Workbook()
+  standardWorkbook.addWorksheet('Compatibility').addRow(['stream round trip'])
+  const workbookBuffer = Buffer.from(await standardWorkbook.xlsx.writeBuffer())
+  const reader = new ExcelJS.stream.xlsx.WorkbookReader(Readable.from([workbookBuffer]))
+  const importedValues = []
+  for await (const worksheet of reader) {
+    for await (const row of worksheet) {
+      importedValues.push(row.getCell(1).value)
+    }
+  }
+
+  assert.deepEqual(importedValues, ['stream round trip'])
 })
 
 test('import date normalization preserves Excel serial date boundaries', () => {

@@ -18,7 +18,7 @@ This audit covers the Express API, Mongoose models and routes, React frontend, E
 | Medium | Backup restoration could retain snapshot actor IDs | Fixed |
 | Medium | Production could start with a weak session secret or insecure cookie configuration | Fixed |
 | Medium | Session role and cookie configuration needed stricter revocation and production handling | Fixed |
-| Medium | Dependency audit reported ExcelJS transitive ZIP issues and MongoDB driver advisories | Partially remediated; residual documented below |
+| Medium | Dependency audit reported vulnerable ExcelJS transitive ZIP/archive dependencies | Fixed with scoped, compatibility-tested overrides |
 | Low | React lint effects reset state synchronously | Fixed |
 
 ## Findings and fixes
@@ -95,7 +95,11 @@ Relevant files:
 
 ### Dependency and CI/CD
 
-- `npm audit fix` applied non-breaking updates.
+- The original production audit identified seven affected packages in the ExcelJS dependency graph: `archiver`, `archiver-utils`, `exceljs`, `glob`, `rimraf`, `unzipper`, and `zip-stream`.
+- Kept ExcelJS at 4.4.0 and its declared CommonJS-compatible `archiver` 5.3.2 / `zip-stream` 4.1.1 versions. Added an ExcelJS-scoped override to `unzipper` 0.12.5 and an `archiver-utils`-scoped override to patched `glob` 14.0.6. `glob` 14 retains the CommonJS `sync` API used by ExcelJS's archive utilities; this was verified through ExcelJS streaming reader and writer smoke tests.
+- The patched `unzipper` dependency removes the `fstream`/`rimraf` branch. The scoped `glob` override applies to the two ExcelJS archive-utils instances and no other dependency branches.
+- Regression tests exercise workbook import, backup generation, parse/restore compatibility, and malformed workbook handling.
+- `npm audit --omit=dev` and `npm audit --omit=dev --json` now report zero vulnerabilities.
 - Added a GitHub Actions security and quality workflow for:
   - npm lockfile installation
   - ESLint
@@ -104,6 +108,20 @@ Relevant files:
   - npm audit
   - CodeQL analysis
 - Third-party actions are pinned to immutable commit SHAs.
+
+The original `npm audit --omit=dev --json` reported:
+
+| Package | Severity | Initial version(s) | Dependency path | Advisory |
+|---|---|---|---|---|
+| `archiver` | Moderate | 5.3.2 | `exceljs > archiver` | Transitive via vulnerable `archiver-utils`/`glob` and `zip-stream` |
+| `archiver-utils` | Moderate | 2.1.0 and nested 3.0.4 | `exceljs > archiver > archiver-utils > glob`; also `exceljs > archiver > zip-stream > archiver-utils > glob` | GHSA-c6wh-w8c3-cv3g (`glob`) |
+| `exceljs` | High | 4.4.0 | Direct production dependency; reaches both vulnerable archive branches | GHSA-c6wh-w8c3-cv3g and GHSA-2756-j7rr-9464 transitively |
+| `glob` | Moderate | 7.2.3 | `exceljs > archiver > archiver-utils > glob`; `exceljs > unzipper > fstream > rimraf > glob` | GHSA-c6wh-w8c3-cv3g |
+| `rimraf` | Moderate | 2.7.1 | `exceljs > unzipper > fstream > rimraf > glob` | Inherited from GHSA-c6wh-w8c3-cv3g (`glob`) |
+| `unzipper` | High | 0.10.14 | `exceljs > unzipper` | GHSA-2756-j7rr-9464 |
+| `zip-stream` | Moderate | 4.1.1 | `exceljs > archiver > zip-stream > archiver-utils > glob` | Inherited from GHSA-c6wh-w8c3-cv3g (`glob`) |
+
+All seven were classified as production findings because every path originated from the production `exceljs` dependency, not a development-only package.
 
 ## Security tests
 
@@ -134,15 +152,19 @@ Test and lint commands:
 At the time of this audit:
 - `npm run lint` passes.
 - `npm run build` passes.
-- `npm test` passes 97 tests, with 1 environment-dependent import test skipped.
-- `npm audit fix` removed MongoDB-driver findings but left 7 transitive ExcelJS ZIP/archive findings.
+- `npm test` passes 98 tests, with 1 environment-dependent import test skipped.
+- `npm ci` passes from the updated lockfile.
+- `npm audit --omit=dev` passes with `found 0 vulnerabilities`.
+- `npm audit --omit=dev --json` reports `total: 0` (0 info, low, moderate, high, or critical).
+- `npm ls exceljs unzipper glob archiver archiver-utils rimraf zip-stream` confirms ExcelJS 4.4.0, `archiver` 5.3.2, `zip-stream` 4.1.1, `unzipper` 0.12.5, and patched `glob` 14.0.6; `rimraf` is no longer present in the production graph.
+- ExcelJS streaming writer and reader smoke tests pass under the patched dependency tree.
 
 ## Residual risks and infrastructure requirements
 
 1. MongoDB must run a replica set or sharded cluster supporting transactions for all financial atomicity guarantees.
 2. Google OAuth should migrate from `tokeninfo` to server-side JWT signature verification with Google key rotation if stronger offline validation is required.
 3. Distributed rate limiting is not implemented. Multiple API instances require a shared Redis-compatible store.
-4. ExcelJS currently brings transitive `glob`, `archiver`, `zip-stream`, and `unzipper` findings. Do not use `npm audit fix --force`, which can downgrade ExcelJS incompatibly. The maintained ExcelJS 4.x dependency should be reassessed in a follow-up package update.
+4. ExcelJS 4.4.0 still declares an older semver range for `unzipper`, and its legacy archive utilities declare `glob` 7.x. The scoped overrides must remain until an ExcelJS release updates those ranges. The override targets have been exercised through normal and streaming workbook read/write tests.
 5. Secret values and production environment variables must be supplied through the Netlify/server host secret store, never committed.
 6. Reverse-proxy trust must be enabled only for the actual proxy; invalid proxy trust can permit IP spoofing in rate limits.
 
