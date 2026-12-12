@@ -34,6 +34,19 @@ salarySavingSchema.index({ ownerUserId: 1, salaryMonth: 1 }, { unique: true })
 
 export const SalarySaving = mongoose.model('SalarySaving', salarySavingSchema)
 
+const portfolioMutationGuardSchema = new mongoose.Schema(
+  {
+    ownerUserId: { type: String, required: true, unique: true, index: true },
+    revision: { type: Number, required: true, default: 0 },
+  },
+  { collection: 'portfolioMutationGuards', versionKey: false, timestamps: true },
+)
+
+export const PortfolioMutationGuard = mongoose.model(
+  'PortfolioMutationGuard',
+  portfolioMutationGuardSchema,
+)
+
 const masterDataSchema = new mongoose.Schema(
   {
     ownerUserId: { type: String, required: true, unique: true, index: true },
@@ -72,7 +85,7 @@ const sessionSchema = new mongoose.Schema(
   {
     tokenHash: { type: String, required: true, unique: true, index: true },
     userId: { type: String, required: true, index: true },
-    expiresAt: { type: Date, required: true, index: true },
+    expiresAt: { type: Date, required: true, expires: 0, index: true },
     lastSeenAt: { type: Date, default: Date.now },
   },
   {
@@ -89,6 +102,7 @@ const auditLogSchema = new mongoose.Schema(
     actorUserId: { type: String, required: true, index: true },
     actorEmail: { type: String, required: true },
     actorRole: { type: String, required: true },
+    operationKey: { type: String, default: null, index: true },
     action: { type: String, required: true, index: true },
     targetType: { type: String, required: true },
     targetRecordId: { type: String, default: '' },
@@ -102,6 +116,11 @@ const auditLogSchema = new mongoose.Schema(
     versionKey: false,
     timestamps: true,
   },
+)
+
+auditLogSchema.index(
+  { operationKey: 1 },
+  { unique: true, sparse: true, name: 'unique_audit_operation' },
 )
 
 export const YieldflowAuditLog = mongoose.model('YieldflowAuditLog', auditLogSchema)

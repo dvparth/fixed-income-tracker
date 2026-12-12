@@ -136,8 +136,10 @@ export default function DepositsView({
   }
 
   useEffect(() => {
-    setOwnerFilter('all')
-    setInvestmentTypeFilter('all')
+    queueMicrotask(() => {
+      setOwnerFilter('all')
+      setInvestmentTypeFilter('all')
+    })
   }, [depositFilterResetSeed])
 
   const getContributionAmount = (deposit) => {
@@ -315,13 +317,15 @@ export default function DepositsView({
   }, [selectedDeposit, selectedId, setSelectedId])
 
   useEffect(() => {
-    setShowAllTimelineItems(false)
-    setShowAllInterestEvents(false)
-    setExpandedTimelineItems({})
-    setCloseTargetId('')
-    setCloseError('')
-    setRenewTargetId('')
-    setRenewError('')
+    queueMicrotask(() => {
+      setShowAllTimelineItems(false)
+      setShowAllInterestEvents(false)
+      setExpandedTimelineItems({})
+      setCloseTargetId('')
+      setCloseError('')
+      setRenewTargetId('')
+      setRenewError('')
+    })
   }, [selectedId])
 
   const groupedDeposits = useMemo(() => {

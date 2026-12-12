@@ -8,6 +8,7 @@ export const registerInvestmentImportRoutes = (app, dependencies) => {
     importQuerySchema,
     importRateLimiter,
     importUpload,
+    lockPortfolioForMutation,
     mergeMasterDataForImport,
     mongoose,
     normalizeDepositDoc,
@@ -38,14 +39,21 @@ export const registerInvestmentImportRoutes = (app, dependencies) => {
         response.status(400).json({ message: 'Only .xlsx files are supported.' })
         return
       }
+      if (
+        request.file.mimetype &&
+        !['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip'].includes(request.file.mimetype)
+      ) {
+        response.status(400).json({ message: 'Invalid workbook content type.' })
+        return
+      }
 
       const dryRun = String(request.query.dryRun || 'true').trim().toLowerCase() !== 'false'
       let rows
 
       try {
         rows = (await parseImportWorkbook(request.file.buffer)).rows
-      } catch (error) {
-        response.status(400).json({ message: error.message })
+      } catch {
+        response.status(400).json({ message: 'The workbook could not be parsed safely.' })
         return
       }
       const existingDeposits = (
@@ -107,6 +115,7 @@ export const registerInvestmentImportRoutes = (app, dependencies) => {
         let createdCount = 0
 
         await session.withTransaction(async () => {
+          await lockPortfolioForMutation(request.portfolioContext.ownerUserId, session)
           const nextMasterData = mergeMasterDataForImport(masterData, masterChanges)
 
           await MasterData.findOneAndUpdate(
@@ -167,6 +176,7 @@ export const registerInvestmentImportRoutes = (app, dependencies) => {
                 createdValues: masterChanges,
               },
               session,
+              operationKey: `investment-import:master:${request.requestId}`,
             })
 
             await writeAdminAuditLog({
@@ -181,6 +191,7 @@ export const registerInvestmentImportRoutes = (app, dependencies) => {
                 fileName: request.file.originalname,
               },
               session,
+              operationKey: `investment-import:bulk:${request.requestId}`,
             })
           }
         })

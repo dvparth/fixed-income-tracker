@@ -21,6 +21,12 @@ export const createWorkbookServices = (dependencies) => {
   } = dependencies
 
   const getWorksheetRows = (worksheet) => {
+    if (!worksheet) {
+      return []
+    }
+    if (worksheet.rowCount > 10001 || worksheet.columnCount > 100) {
+      throw new Error('Workbook worksheet exceeds supported size limits.')
+    }
     const headers = worksheet.getRow(1).values.slice(1).map((value) => String(value ?? '').trim())
     const rows = []
 
@@ -56,9 +62,84 @@ export const createWorkbookServices = (dependencies) => {
     return rows
   }
 
+  const validateWorkbookBuffer = (buffer) => {
+    if (!Buffer.isBuffer(buffer) || buffer.length < 4) {
+      throw new Error('The uploaded file is not a valid Excel workbook.')
+    }
+    if (buffer.length > 5 * 1024 * 1024) {
+      throw new Error('The uploaded workbook is too large.')
+    }
+    const signature = buffer.subarray(0, 4).toString('hex').toLowerCase()
+    if (!['504b0304', '504b0506', '504b0708'].includes(signature)) {
+      throw new Error('The uploaded file is not a valid Excel workbook.')
+    }
+
+    const eocdOffset = buffer.lastIndexOf(Buffer.from('504b0506', 'hex'))
+    if (eocdOffset < 0 || eocdOffset + 22 > buffer.length) {
+      throw new Error('The uploaded file is not a valid Excel workbook.')
+    }
+    const entryCount = buffer.readUInt16LE(eocdOffset + 10)
+    const centralDirectorySize = buffer.readUInt32LE(eocdOffset + 12)
+    const centralDirectoryOffset = buffer.readUInt32LE(eocdOffset + 16)
+    if (entryCount > 2000) {
+      throw new Error('Workbook contains too many archive entries.')
+    }
+    if (centralDirectorySize > 10 * 1024 * 1024) {
+      throw new Error('Workbook archive metadata exceeds supported limits.')
+    }
+    if (centralDirectoryOffset + centralDirectorySize > eocdOffset) {
+      throw new Error('The uploaded file is not a valid Excel workbook.')
+    }
+
+    let cursor = centralDirectoryOffset
+    let totalUncompressedSize = 0
+    let entriesRead = 0
+    while (cursor + 46 <= centralDirectoryOffset + centralDirectorySize) {
+      if (buffer.readUInt32LE(cursor) !== 0x02014b50) {
+        throw new Error('The uploaded file contains malformed workbook archive entries.')
+      }
+      const compressionMethod = buffer.readUInt16LE(cursor + 10)
+      const compressedSize = buffer.readUInt32LE(cursor + 20)
+      const uncompressedSize = buffer.readUInt32LE(cursor + 24)
+      const fileNameLength = buffer.readUInt16LE(cursor + 28)
+      const extraLength = buffer.readUInt16LE(cursor + 30)
+      const commentLength = buffer.readUInt16LE(cursor + 32)
+      if (uncompressedSize > 20 * 1024 * 1024) {
+        throw new Error('Workbook archive contains an excessively large entry.')
+      }
+      totalUncompressedSize += uncompressedSize
+      if (totalUncompressedSize > 40 * 1024 * 1024) {
+        throw new Error('Workbook archive expands beyond supported limits.')
+      }
+      if (compressionMethod !== 0 && compressionMethod !== 8) {
+        throw new Error('Workbook archive uses an unsupported compression method.')
+      }
+      if (compressedSize > 0 && uncompressedSize / compressedSize > 100) {
+        throw new Error('Workbook archive has an excessive compression ratio.')
+      }
+      entriesRead += 1
+      cursor += 46 + fileNameLength + extraLength + commentLength
+    }
+    if (entriesRead !== entryCount) {
+      throw new Error('Workbook archive entry metadata is malformed.')
+    }
+    if (cursor !== centralDirectoryOffset + centralDirectorySize) {
+      throw new Error('The uploaded file is not a valid Excel workbook.')
+    }
+  }
+
   const parseImportWorkbook = async (buffer) => {
+    validateWorkbookBuffer(buffer)
     const workbook = new ExcelJS.Workbook()
     await workbook.xlsx.load(buffer)
+    if (workbook.worksheets.length > 20) {
+      throw new Error('Workbook contains too many worksheets.')
+    }
+    for (const worksheet of workbook.worksheets) {
+      if (worksheet.rowCount > 10001 || worksheet.columnCount > 100) {
+        throw new Error('Workbook worksheet exceeds supported size limits.')
+      }
+    }
 
     const worksheet = workbook.getWorksheet(INVESTMENT_IMPORT_SHEET_NAME)
     if (!worksheet) {
@@ -228,7 +309,17 @@ export const createWorkbookServices = (dependencies) => {
     const headers = Object.keys(rows[0] || {})
     if (headers.length) {
       worksheet.addRow(headers)
-      rows.forEach((row) => worksheet.addRow(headers.map((header) => row[header] ?? '')))
+      rows.forEach((row) =>
+        worksheet.addRow(
+          headers.map((header) => {
+            const value = row[header] ?? ''
+            if (typeof value === 'string' && /^[=+\-@]/.test(value)) {
+              return `'${value}`
+            }
+            return value
+          }),
+        ),
+      )
     }
     return worksheet
   }
@@ -346,8 +437,17 @@ export const createWorkbookServices = (dependencies) => {
       .filter(Boolean)
 
   const parseBackupWorkbook = async (buffer) => {
+    validateWorkbookBuffer(buffer)
     const workbook = new ExcelJS.Workbook()
     await workbook.xlsx.load(buffer)
+    if (workbook.worksheets.length > 20) {
+      throw new Error('Workbook contains too many worksheets.')
+    }
+    for (const worksheet of workbook.worksheets) {
+      if (worksheet.rowCount > 10001 || worksheet.columnCount > 100) {
+        throw new Error('Workbook worksheet exceeds supported size limits.')
+      }
+    }
 
     const metadataRows = getBackupSheetRows(workbook, BACKUP_SHEETS.metadata)
     const ownerRows = getBackupSheetRows(workbook, BACKUP_SHEETS.owners)

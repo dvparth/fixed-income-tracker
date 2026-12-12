@@ -3,6 +3,7 @@ export const registerPortfolioRoutes = (app, dependencies) => {
     Deposit,
     MasterData,
     SalarySaving,
+    mongoose,
     buildBranchRenameEffects,
     buildMasterRenameMap,
     buildTaxEstimationInvestmentInput,
@@ -13,6 +14,7 @@ export const registerPortfolioRoutes = (app, dependencies) => {
     generateOwnerWiseFYTaxSummary,
     getMasterData,
     idParamSchema,
+    lockPortfolioForMutation,
     masterDataBodySchema,
     normalizeDepositDoc,
     normalizeMasterData,
@@ -91,7 +93,7 @@ export const registerPortfolioRoutes = (app, dependencies) => {
     return normalizeSalarySaving(saving, investmentById)
   }
 
-  const sanitizeSalarySavingPayload = async (payload, ownerUserId, excludedSavingId = '') => {
+  const sanitizeSalarySavingPayload = async (payload, ownerUserId, excludedSavingId = '', session = null) => {
     const parsed = salarySavingBodySchema.parse(payload)
     const unavailable = (parsed.unavailable || []).map((item) => ({
       id: item.id || crypto.randomUUID(), amount: item.amount, reason: item.reason,
@@ -100,7 +102,9 @@ export const registerPortfolioRoutes = (app, dependencies) => {
       id: item.id || crypto.randomUUID(), investmentId: item.investmentId, amount: item.amount,
     }))
     const existingSaving = excludedSavingId
-      ? await SalarySaving.findOne({ ownerUserId, id: excludedSavingId }).lean()
+      ? await (session
+        ? SalarySaving.findOne({ ownerUserId, id: excludedSavingId }).session(session).lean()
+        : SalarySaving.findOne({ ownerUserId, id: excludedSavingId }).lean())
       : null
     const existingInvestmentIds = (existingSaving?.investmentAllocations || []).map((item) => item.investmentId)
     const investmentIds = [...new Set([
@@ -108,11 +112,17 @@ export const registerPortfolioRoutes = (app, dependencies) => {
       ...existingInvestmentIds,
     ])]
     const investments = investmentIds.length > 0
-      ? await Deposit.find({
-        ownerUserId,
-        id: { $in: investmentIds },
-        isDeleted: { $ne: true },
-      }).lean()
+      ? await (session
+        ? Deposit.find({
+          ownerUserId,
+          id: { $in: investmentIds },
+          isDeleted: { $ne: true },
+        }).session(session).lean()
+        : Deposit.find({
+          ownerUserId,
+          id: { $in: investmentIds },
+          isDeleted: { $ne: true },
+        }).lean())
       : []
     const investmentsById = new Map(investments.map((investment) => [investment.id, investment]))
     const unavailableInvestment = submittedAllocations.find((allocation) =>
@@ -144,11 +154,17 @@ export const registerPortfolioRoutes = (app, dependencies) => {
       String(investmentsById.get(investmentId)?.status || '').toLowerCase() !== 'closed',
     )
     if (activeInvestmentIds.length > 0) {
-      const otherSavings = await SalarySaving.find({
-        ownerUserId,
-        ...(excludedSavingId ? { id: { $ne: excludedSavingId } } : {}),
-        'investmentAllocations.investmentId': { $in: activeInvestmentIds },
-      }).lean()
+      const otherSavings = await (session
+        ? SalarySaving.find({
+          ownerUserId,
+          ...(excludedSavingId ? { id: { $ne: excludedSavingId } } : {}),
+          'investmentAllocations.investmentId': { $in: activeInvestmentIds },
+        }).session(session).lean()
+        : SalarySaving.find({
+          ownerUserId,
+          ...(excludedSavingId ? { id: { $ne: excludedSavingId } } : {}),
+          'investmentAllocations.investmentId': { $in: activeInvestmentIds },
+        }).lean())
       const linkedByInvestment = new Map()
       otherSavings.forEach((saving) => (saving.investmentAllocations || []).forEach((link) => {
         if (activeInvestmentIds.includes(link.investmentId)) {
@@ -203,14 +219,59 @@ export const registerPortfolioRoutes = (app, dependencies) => {
 
   app.post('/api/salary-savings', writeRateLimiter, requireAuth, validateRequest(ownerScopedQuerySchema, 'query'), resolvePortfolioContext, requirePortfolioWriteAccess, validateRequest(salarySavingBodySchema), async (request, response) => {
     try {
-      const payload = await sanitizeSalarySavingPayload(request.body, request.portfolioContext.ownerUserId)
-      const created = await SalarySaving.create({
-        ...payload,
-        id: `salary-${crypto.randomUUID()}`,
-        ownerUserId: request.portfolioContext.ownerUserId,
-        createdByUserId: request.sessionUser.id,
-        updatedByUserId: request.sessionUser.id,
-      })
+      let created
+      const savingId = `salary-${crypto.randomUUID()}`
+      if (mongoose.connection.readyState === 1) {
+        const session = await mongoose.startSession()
+        try {
+          await session.withTransaction(async () => {
+            await lockPortfolioForMutation(request.portfolioContext.ownerUserId, session)
+            const payload = await sanitizeSalarySavingPayload(
+              request.body,
+              request.portfolioContext.ownerUserId,
+              '',
+              session,
+            )
+            ;[created] = await SalarySaving.create([{
+              ...payload,
+              id: savingId,
+              ownerUserId: request.portfolioContext.ownerUserId,
+              createdByUserId: request.sessionUser.id,
+              updatedByUserId: request.sessionUser.id,
+            }], { session })
+            await writeAdminAuditLog({
+              actor: request.sessionUser,
+              action: 'admin.salarySaving.create',
+              targetType: 'salarySaving',
+              targetRecordId: created.id,
+              targetOwnerUserId: request.portfolioContext.ownerUserId,
+              after: created.toObject(),
+              session,
+              operationKey: `salary:create:${request.requestId}`,
+            })
+          })
+        } finally {
+          await session.endSession()
+        }
+      } else {
+        const payload = await sanitizeSalarySavingPayload(request.body, request.portfolioContext.ownerUserId)
+        created = await SalarySaving.create({
+          ...payload,
+          id: savingId,
+          ownerUserId: request.portfolioContext.ownerUserId,
+          createdByUserId: request.sessionUser.id,
+          updatedByUserId: request.sessionUser.id,
+        })
+        await writeAdminAuditLog({
+          actor: request.sessionUser,
+          action: 'admin.salarySaving.create',
+          targetType: 'salarySaving',
+          targetRecordId: created.id,
+          targetOwnerUserId: request.portfolioContext.ownerUserId,
+          after: created.toObject(),
+          operationKey: `salary:create:${request.requestId}`,
+        })
+      }
       response.status(201).json(await normalizeSalarySavingForOwner(created.toObject(), request.portfolioContext.ownerUserId))
     } catch (error) {
       response.status(error?.code === 11000 ? 409 : 400).json({ message: error?.code === 11000 ? 'A savings record already exists for this month.' : error.message })
@@ -219,12 +280,58 @@ export const registerPortfolioRoutes = (app, dependencies) => {
 
   app.put('/api/salary-savings/:id', writeRateLimiter, requireAuth, validateRequest(idParamSchema, 'params'), validateRequest(ownerScopedQuerySchema, 'query'), resolvePortfolioContext, requirePortfolioWriteAccess, validateRequest(salarySavingBodySchema), async (request, response) => {
     try {
-      const payload = await sanitizeSalarySavingPayload(request.body, request.portfolioContext.ownerUserId, request.params.id)
-      const updated = await SalarySaving.findOneAndUpdate(
-        { id: request.params.id, ownerUserId: request.portfolioContext.ownerUserId },
-        { ...payload, updatedByUserId: request.sessionUser.id },
-        { new: true },
-      ).lean()
+      let updated
+      if (mongoose.connection.readyState === 1) {
+        const session = await mongoose.startSession()
+        try {
+          await session.withTransaction(async () => {
+            await lockPortfolioForMutation(request.portfolioContext.ownerUserId, session)
+            const payload = await sanitizeSalarySavingPayload(
+              request.body,
+              request.portfolioContext.ownerUserId,
+              request.params.id,
+              session,
+            )
+            updated = await SalarySaving.findOneAndUpdate(
+              { id: request.params.id, ownerUserId: request.portfolioContext.ownerUserId },
+              { ...payload, updatedByUserId: request.sessionUser.id },
+              { new: true, runValidators: true, session },
+            ).lean()
+            if (updated) {
+              await writeAdminAuditLog({
+                actor: request.sessionUser,
+                action: 'admin.salarySaving.update',
+                targetType: 'salarySaving',
+                targetRecordId: request.params.id,
+                targetOwnerUserId: request.portfolioContext.ownerUserId,
+                after: updated,
+                session,
+                operationKey: `salary:update:${request.requestId}`,
+              })
+            }
+          })
+        } finally {
+          await session.endSession()
+        }
+      } else {
+        const payload = await sanitizeSalarySavingPayload(request.body, request.portfolioContext.ownerUserId, request.params.id)
+        updated = await SalarySaving.findOneAndUpdate(
+          { id: request.params.id, ownerUserId: request.portfolioContext.ownerUserId },
+          { ...payload, updatedByUserId: request.sessionUser.id },
+          { new: true, runValidators: true },
+        ).lean()
+        if (updated) {
+          await writeAdminAuditLog({
+            actor: request.sessionUser,
+            action: 'admin.salarySaving.update',
+            targetType: 'salarySaving',
+            targetRecordId: request.params.id,
+            targetOwnerUserId: request.portfolioContext.ownerUserId,
+            after: updated,
+            operationKey: `salary:update:${request.requestId}`,
+          })
+        }
+      }
       if (!updated) {
         response.status(404).json({ message: 'Salary savings record not found' })
         return

@@ -11,8 +11,9 @@ process.env.NODE_ENV = 'production'
 process.env.SERVER_DISABLE_START = 'true'
 process.env.SERVER_MONGO_URI = 'mongodb://127.0.0.1:1/YieldFlowBackupSandbox'
 process.env.SERVER_GOOGLE_CLIENT_ID = 'backup-sandbox.apps.example.test'
-process.env.SERVER_SESSION_SECRET = 'backup-sandbox-session-secret'
+process.env.SERVER_SESSION_SECRET = 'backup-sandbox-session-secret-at-least-32-characters'
 process.env.SERVER_ALLOWED_ORIGINS = 'https://backup-sandbox.example.test'
+process.env.SERVER_SESSION_COOKIE_NAME = '__Host-yieldflow_session'
 
 const { default: app, buildBackupWorkbookBuffer } = await import('../server/index.js')
 const ownerUserId = '65f0000000000000000000a1'
@@ -40,7 +41,7 @@ const chain = (load) => ({
   lean: async () => clone(load()),
 })
 const authenticatedRequest = (method, path) => request(app)[method](path)
-  .set('Cookie', `yieldflow_session=${encodeURIComponent(sessionToken)}`)
+  .set('Cookie', `__Host-yieldflow_session=${encodeURIComponent(sessionToken)}`)
 const route = (path) => `${path}?ownerUserId=${ownerUserId}`
 const parseBinary = (response, callback) => {
   const chunks = []

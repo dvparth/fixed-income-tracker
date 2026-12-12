@@ -10,8 +10,10 @@ process.env.SERVER_DISABLE_START = 'true'
 process.env.SERVER_MONGO_URI = process.env.SERVER_MONGO_URI || 'mongodb://localhost:27017/YieldFlowTest'
 process.env.SERVER_GOOGLE_CLIENT_ID =
   process.env.SERVER_GOOGLE_CLIENT_ID || 'test-client.apps.googleusercontent.com'
-process.env.SERVER_SESSION_SECRET = process.env.SERVER_SESSION_SECRET || 'test-session-secret'
+process.env.SERVER_SESSION_SECRET =
+  process.env.SERVER_SESSION_SECRET || 'test-session-secret-at-least-32-characters'
 process.env.SERVER_ALLOWED_ORIGINS = 'https://app.example.test'
+process.env.SERVER_SESSION_COOKIE_NAME = '__Host-yieldflow_session'
 process.env.SERVER_DEMO_ENABLED = 'true'
 process.env.SERVER_DEMO_OWNER_ID = DEFAULT_DEMO_OWNER_ID
 process.env.SERVER_DEMO_RATE_LIMIT_MAX = '3'
@@ -114,7 +116,7 @@ test('demo endpoints are hidden when demo mode is disabled', () => {
         SERVER_ALLOWED_ORIGINS: 'https://app.example.test',
         SERVER_MONGO_URI: 'mongodb://localhost:27017/YieldFlowTest',
         SERVER_GOOGLE_CLIENT_ID: 'test-client.apps.googleusercontent.com',
-        SERVER_SESSION_SECRET: 'test-session-secret',
+        SERVER_SESSION_SECRET: 'test-session-secret-at-least-32-characters',
       },
       encoding: 'utf8',
     },

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
+import { PassThrough, Readable } from 'node:stream'
 import test from 'node:test'
 import mongoose from 'mongoose'
 import request from 'supertest'
@@ -17,8 +18,10 @@ process.env.SERVER_DISABLE_START = 'true'
 process.env.SERVER_MONGO_URI = process.env.SERVER_MONGO_URI || 'mongodb://localhost:27017/YieldFlowTest'
 process.env.SERVER_GOOGLE_CLIENT_ID =
   process.env.SERVER_GOOGLE_CLIENT_ID || 'test-client.apps.googleusercontent.com'
-process.env.SERVER_SESSION_SECRET = 'salary-test-session-secret'
+process.env.SERVER_SESSION_SECRET = 'salary-test-session-secret-at-least-32-characters'
 process.env.SERVER_ALLOWED_ORIGINS = 'https://app.example.test'
+process.env.SERVER_SESSION_COOKIE_NAME = '__Host-yieldflow_session'
+process.env.SERVER_ADMIN_EMAILS = 'owner@example.test'
 
 const {
   default: app,
@@ -43,7 +46,7 @@ const testInvestments = [
 ]
 const storedSalarySavings = []
 const authenticatedRequest = (method, path) => request(app)[method](path)
-  .set('Cookie', `yieldflow_session=${encodeURIComponent(sessionToken)}`)
+  .set('Cookie', `__Host-yieldflow_session=${encodeURIComponent(sessionToken)}`)
 
 mongoose.model('YieldflowSession').findOne = () => ({
   lean: async () => ({ _id: 'session-id', userId: ownerUserId, expiresAt: new Date(Date.now() + 60_000) }),
@@ -167,6 +170,27 @@ test('investment import parser reads xlsx rows and preserves date and numeric ce
     'Investment Date': new Date('2026-04-01T00:00:00.000Z'),
     'Principal Amount': 1000,
   }])
+})
+
+test('ExcelJS streaming reader and writer remain compatible with patched archive dependencies', async () => {
+  const output = new PassThrough()
+  output.resume()
+  const writer = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: output })
+  writer.addWorksheet('Compatibility').addRow(['stream round trip']).commit()
+  await writer.commit()
+
+  const standardWorkbook = new ExcelJS.Workbook()
+  standardWorkbook.addWorksheet('Compatibility').addRow(['stream round trip'])
+  const workbookBuffer = Buffer.from(await standardWorkbook.xlsx.writeBuffer())
+  const reader = new ExcelJS.stream.xlsx.WorkbookReader(Readable.from([workbookBuffer]))
+  const importedValues = []
+  for await (const worksheet of reader) {
+    for await (const row of worksheet) {
+      importedValues.push(row.getCell(1).value)
+    }
+  }
+
+  assert.deepEqual(importedValues, ['stream round trip'])
 })
 
 test('import date normalization preserves Excel serial date boundaries', () => {
