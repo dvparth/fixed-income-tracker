@@ -12,6 +12,7 @@ export const createCoreServices = (dependencies) => {
     MasterData,
     PORT,
     PortfolioShare,
+    PortfolioMutationGuard,
     RATE_LIMIT_WINDOW_MS,
     SESSION_COOKIE_NAME,
     SESSION_TTL_MS,
@@ -1419,6 +1420,20 @@ export const createCoreServices = (dependencies) => {
     }, {})
   }
 
+  const lockPortfolioForMutation = async (ownerUserId, session) => {
+    if (!ownerUserId) {
+      throw new Error('Portfolio owner is required for a mutation lock.')
+    }
+    if (!mongoose.connection.db) {
+      return null
+    }
+    return PortfolioMutationGuard.findOneAndUpdate(
+      { ownerUserId },
+      { $inc: { revision: 1 } },
+      { new: true, upsert: true, setDefaultsOnInsert: true, session },
+    ).lean()
+  }
+
   const writeAdminAuditLog = async ({
     actor,
     action,
@@ -1429,14 +1444,12 @@ export const createCoreServices = (dependencies) => {
     after = null,
     metadata = null,
     session = null,
+    operationKey = null,
   }) => {
     if (mongoose.connection.readyState !== 1) {
       return
     }
     const isHighRisk = HIGH_RISK_ACTIONS.has(action)
-    if (actor?.systemRole !== 'admin' && !isHighRisk) {
-      return
-    }
 
     await YieldflowAuditLog.create(
       [
@@ -1444,6 +1457,7 @@ export const createCoreServices = (dependencies) => {
           actorUserId: actor.id,
           actorEmail: actor.email,
           actorRole: actor.systemRole,
+          operationKey,
           action,
           targetType,
           targetRecordId,
@@ -1536,6 +1550,8 @@ export const createCoreServices = (dependencies) => {
           reason: 'Deleted funding source investment',
           sourceDepositId: String(deletedDeposit.id || ''),
         },
+        session,
+        operationKey: `investment:cleanup:${String(deletedDeposit.id || '')}:${normalizedUpdated.id}`,
       })
     }
 
@@ -1769,6 +1785,7 @@ export const createCoreServices = (dependencies) => {
     summarizeAuditValue,
     countItems,
     sanitizeAuditMetadata,
+    lockPortfolioForMutation,
     writeAdminAuditLog,
     getFundingEventMatcherForDeposit,
     removeFundingLinksForDeletedDeposit,

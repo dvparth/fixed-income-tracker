@@ -12,6 +12,7 @@ export const registerInvestmentRoutes = (app, dependencies) => {
     getArchiveDependents,
     idParamSchema,
     investmentRenewalBodySchema,
+    lockPortfolioForMutation,
     mongoose,
     normalizeDepositDoc,
     ownerScopedQuerySchema,
@@ -35,10 +36,13 @@ export const registerInvestmentRoutes = (app, dependencies) => {
       depositPayload.id = `fd-${crypto.randomUUID()}`
     }
     let created
+    let auditInsideTransaction = false
     if (mongoose.connection.readyState === 1) {
+      auditInsideTransaction = true
       const session = await mongoose.startSession()
       try {
         await session.withTransaction(async () => {
+        await lockPortfolioForMutation(request.portfolioContext.ownerUserId, session)
         const existingDeposits = (
           await Deposit.find({ ownerUserId: request.portfolioContext.ownerUserId }).session(session).lean()
         ).map(normalizeDepositDoc)
@@ -66,6 +70,16 @@ export const registerInvestmentRoutes = (app, dependencies) => {
           createdByUserId: request.sessionUser.id,
           updatedByUserId: request.sessionUser.id,
         }], { session })
+        await writeAdminAuditLog({
+          actor: request.sessionUser,
+          action: 'admin.investment.create',
+          targetType: 'investment',
+          targetRecordId: created.id,
+          targetOwnerUserId: request.portfolioContext.ownerUserId,
+          after: normalizeDepositDoc(created.toObject()),
+          session,
+          operationKey: `investment:create:${request.requestId}`,
+        })
         })
       } catch (error) {
         if (error?.statusCode === 400) {
@@ -112,14 +126,17 @@ export const registerInvestmentRoutes = (app, dependencies) => {
       })
     }
 
-    await writeAdminAuditLog({
-      actor: request.sessionUser,
-      action: 'admin.investment.create',
-      targetType: 'investment',
-      targetRecordId: created.id,
-      targetOwnerUserId: request.portfolioContext.ownerUserId,
-      after: normalizeDepositDoc(created.toObject()),
-    })
+    if (!auditInsideTransaction) {
+      await writeAdminAuditLog({
+        actor: request.sessionUser,
+        action: 'admin.investment.create',
+        targetType: 'investment',
+        targetRecordId: created.id,
+        targetOwnerUserId: request.portfolioContext.ownerUserId,
+        after: normalizeDepositDoc(created.toObject()),
+        operationKey: `investment:create:${request.requestId}`,
+      })
+    }
 
     response.status(201).json(normalizeDepositDoc(created.toObject()))
   })
@@ -191,10 +208,13 @@ export const registerInvestmentRoutes = (app, dependencies) => {
       return
     }
     let updated
+    let auditInsideTransaction = false
     if (mongoose.connection.readyState === 1) {
+      auditInsideTransaction = true
       const session = await mongoose.startSession()
       try {
         await session.withTransaction(async () => {
+          await lockPortfolioForMutation(request.portfolioContext.ownerUserId, session)
           const portfolioDeposits = (
             await Deposit.find({ ownerUserId: request.portfolioContext.ownerUserId }).session(session).lean()
           ).map(normalizeDepositDoc)
@@ -227,6 +247,17 @@ export const registerInvestmentRoutes = (app, dependencies) => {
             error.statusCode = 404
             throw error
           }
+          await writeAdminAuditLog({
+            actor: request.sessionUser,
+            action: 'admin.investment.update',
+            targetType: 'investment',
+            targetRecordId: request.params.id,
+            targetOwnerUserId: request.portfolioContext.ownerUserId,
+            before: normalizeDepositDoc(existing),
+            after: normalizeDepositDoc(updated),
+            session,
+            operationKey: `investment:update:${request.requestId}`,
+          })
         })
       } catch (error) {
         if (error?.statusCode === 400) {
@@ -273,15 +304,18 @@ export const registerInvestmentRoutes = (app, dependencies) => {
       ).lean()
     }
 
-    await writeAdminAuditLog({
-      actor: request.sessionUser,
-      action: 'admin.investment.update',
-      targetType: 'investment',
-      targetRecordId: request.params.id,
-      targetOwnerUserId: request.portfolioContext.ownerUserId,
-      before: normalizeDepositDoc(existing),
-      after: normalizeDepositDoc(updated),
-    })
+    if (!auditInsideTransaction) {
+      await writeAdminAuditLog({
+        actor: request.sessionUser,
+        action: 'admin.investment.update',
+        targetType: 'investment',
+        targetRecordId: request.params.id,
+        targetOwnerUserId: request.portfolioContext.ownerUserId,
+        before: normalizeDepositDoc(existing),
+        after: normalizeDepositDoc(updated),
+        operationKey: `investment:update:${request.requestId}`,
+      })
+    }
 
     response.json(normalizeDepositDoc(updated))
   })
@@ -408,6 +442,7 @@ export const registerInvestmentRoutes = (app, dependencies) => {
     let savedSuccessor
     try {
       await session.withTransaction(async () => {
+        await lockPortfolioForMutation(ownerUserId, session)
         savedParent = await Deposit.findOneAndUpdate(
           { ...buildUpdateQuery(parentInvestmentId, ownerUserId), status: { $ne: 'Closed' } },
           {
@@ -583,6 +618,7 @@ export const registerInvestmentRoutes = (app, dependencies) => {
         const session = await mongoose.startSession()
         try {
           await session.withTransaction(async () => {
+            await lockPortfolioForMutation(request.portfolioContext.ownerUserId, session)
             const lockedExisting = await Deposit.findOne(
               buildUpdateQuery(request.params.id, request.portfolioContext.ownerUserId),
               null,

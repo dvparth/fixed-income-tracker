@@ -10,6 +10,7 @@ export const registerBackupRoutes = (app, dependencies) => {
     getMasterData,
     importRateLimiter,
     importUpload,
+    lockPortfolioForMutation,
     mongoose,
     normalizeDepositDoc,
     normalizeMasterData,
@@ -191,6 +192,7 @@ export const registerBackupRoutes = (app, dependencies) => {
 
       try {
         await session.startTransaction()
+        await lockPortfolioForMutation(request.portfolioContext.ownerUserId, session)
 
         await Deposit.deleteMany({ ownerUserId: request.portfolioContext.ownerUserId }, { session })
         await SalarySaving.deleteMany({ ownerUserId: request.portfolioContext.ownerUserId }, { session })
@@ -263,6 +265,7 @@ export const registerBackupRoutes = (app, dependencies) => {
             summary: validation.summary,
           },
           session,
+          operationKey: `backup:restore:${request.requestId}`,
         })
 
         await session.commitTransaction()

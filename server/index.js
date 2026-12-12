@@ -42,6 +42,7 @@ import { generateInterestEvents } from '../src/features/deposits/depositModel.js
 import {
   Deposit,
   MasterData,
+  PortfolioMutationGuard,
   PortfolioShare,
   SalarySaving,
   YieldflowAuditLog,
@@ -195,6 +196,7 @@ const coreServices = createCoreServices({
   INVESTMENT_IMPORT_REQUIRED_COLUMNS,
   MasterData,
   PORT,
+  PortfolioMutationGuard,
   PortfolioShare,
   RATE_LIMIT_WINDOW_MS,
   SESSION_COOKIE_NAME,

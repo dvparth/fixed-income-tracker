@@ -8,6 +8,7 @@ export const registerInvestmentImportRoutes = (app, dependencies) => {
     importQuerySchema,
     importRateLimiter,
     importUpload,
+    lockPortfolioForMutation,
     mergeMasterDataForImport,
     mongoose,
     normalizeDepositDoc,
@@ -114,6 +115,7 @@ export const registerInvestmentImportRoutes = (app, dependencies) => {
         let createdCount = 0
 
         await session.withTransaction(async () => {
+          await lockPortfolioForMutation(request.portfolioContext.ownerUserId, session)
           const nextMasterData = mergeMasterDataForImport(masterData, masterChanges)
 
           await MasterData.findOneAndUpdate(
@@ -174,6 +176,7 @@ export const registerInvestmentImportRoutes = (app, dependencies) => {
                 createdValues: masterChanges,
               },
               session,
+              operationKey: `investment-import:master:${request.requestId}`,
             })
 
             await writeAdminAuditLog({
@@ -188,6 +191,7 @@ export const registerInvestmentImportRoutes = (app, dependencies) => {
                 fileName: request.file.originalname,
               },
               session,
+              operationKey: `investment-import:bulk:${request.requestId}`,
             })
           }
         })
