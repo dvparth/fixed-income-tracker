@@ -26,12 +26,12 @@ test('builds a compact maturity and concentration summary without raw/private fi
     },
   ]
 
-  const summary = buildResearchPortfolioSummary(deposits)
+  const summary = buildResearchPortfolioSummary(deposits, '2026-12-19')
 
   assert.equal(summary.recordsAnalyzed, 2)
   assert.equal(summary.totalPrincipalAmount, 300000)
   assert.equal(summary.weightedAverageAnnualInterestRatePercent, 7.83)
-  assert.deepEqual(summary.maturityLadder, [
+  assert.deepEqual(summary.upcomingMaturityLadder, [
     { month: '2027-01', holdingCount: 1, principalAmount: 100000 },
     { month: '2027-02', holdingCount: 1, principalAmount: 200000 },
   ])
@@ -63,7 +63,7 @@ test('bounds maturity buckets, instrument categories, and representative holding
   assert.equal(summary.maturityLadder.at(-1).month, 'Later maturities (combined)')
   assert.equal(summary.instrumentBreakdown.length, 13)
   assert.equal(summary.largestHoldings.length, 8)
-  assert.equal(summary.maturityLadder.reduce((sum, item) => sum + item.holdingCount, 0), 30)
+  assert.equal(summary.upcomingMaturityLadder.reduce((sum, item) => sum + item.holdingCount, 0), 30)
 })
 
 test('handles invalid dates and non-numeric values safely', () => {
@@ -78,4 +78,47 @@ test('handles invalid dates and non-numeric values safely', () => {
   assert.equal(summary.weightedAverageAnnualInterestRatePercent, null)
   assert.equal(summary.holdingsWithoutMaturityDate, 1)
   assert.deepEqual(summary.maturityLadder, [])
+})
+
+
+test('separates future maturities from past-due and closed holdings', () => {
+  const summary = buildResearchPortfolioSummary([
+    {
+      instrumentType: 'Bank FD',
+      principalAmount: 100000,
+      interestRate: 7,
+      maturityDate: '2026-12-18',
+      status: 'Active',
+    },
+    {
+      instrumentType: 'Bank FD',
+      principalAmount: 200000,
+      interestRate: 7.2,
+      maturityDate: '2027-02-10',
+      status: 'Active',
+    },
+    {
+      instrumentType: 'SCSS',
+      principalAmount: 150000,
+      interestRate: 8.2,
+      maturityDate: '2027-01-01',
+      closureDate: '2026-08-01',
+      status: 'Closed',
+    },
+  ], '2026-12-19')
+
+  assert.equal(summary.asOfDate, '2026-12-19')
+  assert.deepEqual(summary.upcomingMaturityLadder, [
+    { month: '2027-02', holdingCount: 1, principalAmount: 200000 },
+  ])
+  assert.deepEqual(summary.pastMaturityNotMarkedClosed, {
+    holdingCount: 1,
+    principalAmount: 100000,
+  })
+  assert.deepEqual(summary.closedHoldings, {
+    holdingCount: 1,
+    principalAmount: 150000,
+  })
+  assert.equal(summary.activeHoldingsCount, 0)
+  assert.equal(summary.holdingsWithoutMaturityDate, 0)
 })
