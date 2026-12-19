@@ -127,6 +127,7 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
     const toAmount = (value) => numberOrZero(value)
     const requestBody = {
       age: Number(age),
+      residentialStatus,
       regime,
       income: Object.fromEntries(
         Object.entries(income).map(([key, value]) => [key, toAmount(value)]),
