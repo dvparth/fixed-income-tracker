@@ -39,6 +39,12 @@ const toValidDate = (value) => {
  * The database query is capped at 150 records; the prompt receives aggregates
  * plus at most eight representative holdings rather than every raw record.
  */
+export const buildResearchDepositFilter = (ownerUserId, holderName = '') => ({
+  ownerUserId,
+  isDeleted: { $ne: true },
+  ...(String(holderName || '').trim() ? { holderName: String(holderName).trim() } : {}),
+})
+
 export const buildResearchPortfolioSummary = (deposits, asOf = new Date()) => {
   const instrumentTotals = new Map()
   const maturityTotals = new Map()
@@ -204,7 +210,10 @@ export const registerAiRoutes = (app, dependencies) => {
     '/api/ai/investment-research',
     aiRateLimiter,
     requireAuth,
-    validateRequest(z.object({ ownerUserId: z.string().trim().min(1).max(120).optional() }).strict(), 'query'),
+    validateRequest(z.object({
+      ownerUserId: z.string().trim().min(1).max(120).optional(),
+      holderName: z.string().trim().min(1).max(120).optional(),
+    }).strict(), 'query'),
     resolvePortfolioContext,
     validateRequest(z.object({ question: z.string().trim().max(500).optional() }).strict()),
     async (request, response) => {
@@ -213,10 +222,10 @@ export const registerAiRoutes = (app, dependencies) => {
         return
       }
       try {
-        const deposits = await Deposit.find({
-          ownerUserId: request.portfolioContext.ownerUserId,
-          isDeleted: { $ne: true },
-        }).select({
+        const deposits = await Deposit.find(buildResearchDepositFilter(
+          request.portfolioContext.ownerUserId,
+          request.query?.holderName,
+        )).select({
           instrumentType: 1, principalAmount: 1, interestRate: 1,
           maturityDate: 1, closureDate: 1, status: 1,
           payoutMode: 1, tdsPercent: 1,
