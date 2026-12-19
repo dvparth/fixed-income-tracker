@@ -13,6 +13,7 @@ const verifiedBankFd = {
   issuer: 'Example Scheduled Bank',
   productName: 'Cumulative fixed deposit',
   rateType: 'published_rate',
+  availabilityType: 'offer',
   annualRatePercent: 7.1,
   tenureMonths: 24,
   sourceName: 'Official bank rate card',
@@ -25,6 +26,14 @@ const verifiedBankFd = {
 
 test('accepts only fresh, verified, active market records with HTTPS provenance', () => {
   assert.equal(isCurrentVerifiedOpportunity(verifiedBankFd, referenceTime), true)
+  assert.equal(isCurrentVerifiedOpportunity({
+    ...verifiedBankFd,
+    availabilityType: 'market_observation',
+  }, referenceTime), true)
+  assert.equal(isCurrentVerifiedOpportunity({
+    ...verifiedBankFd,
+    availabilityType: 'invalid',
+  }, referenceTime), false)
   assert.equal(isCurrentVerifiedOpportunity({
     ...verifiedBankFd,
     verificationStatus: 'pending',
@@ -69,6 +78,7 @@ test('returns traceable current opportunities and an explicit no-data status', (
   assert.equal(result.currentCount, 1)
   assert.equal(result.excludedCount, 1)
   assert.equal(result.opportunities[0].sourceUrl, 'https://bank.example/rates')
+  assert.equal(result.opportunities[0].availabilityType, 'offer')
 
   const empty = buildCurrentMarketOpportunitySet([], referenceTime)
   assert.equal(empty.status, 'no_fresh_verified_records')
