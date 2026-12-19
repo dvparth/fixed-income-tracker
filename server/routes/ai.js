@@ -61,18 +61,18 @@ export const applyResearchScope = (deposits, question = '') => {
 }
 
 export const normalizeResearchMarkdown = (reply) => String(reply || '')
-  .replace(/\\r\\n?/g, '\\n')
+  .replace(/\r\n?/g, '\n')
   // Models sometimes emit an entire Markdown response as one paragraph.
   // Restore block boundaries so the client renderer can display headings and lists.
-  .replace(/[ \\t]+(?=\\#{1,6}\\s)/g, '\\n\\n')
-  .replace(/[ \\t]+- (?=(?:\\*\\*|[A-Z0-9]))/g, '\\n- ')
-  .replace(/\\n{3,}/g, '\\n\\n')
+  .replace(/[ \t]+(?=#{1,6}\s)/g, '\n\n')
+  .replace(/[ \t]+- (?=(?:\*\*|[A-Z0-9]))/g, '\n- ')
+  .replace(/\n{3,}/g, '\n\n')
   .trim()
 
 export const containResearchReply = (reply, maxWords = 350) => {
   const normalized = normalizeResearchMarkdown(reply)
-  const words = normalized.split(/\\s+/).filter(Boolean)
-  return words.length > maxWords ? `${words.slice(0, maxWords).join(' ')} …` : normalized
+  const words = normalized.split(/\s+/).filter(Boolean)
+  return words.length > maxWords ? words.slice(0, maxWords).join(' ') + ' …' : normalized
 }
 
 export const buildResearchPortfolioSummary = (deposits, asOf = new Date()) => {
@@ -334,7 +334,7 @@ export const registerAiRoutes = (app, dependencies) => {
           isTaxQuestion
             ? 'Tax calculation guardrails: this summary contains principal and stated annual interest rates, but not actual FY interest accrued/received by date, investment start dates, interest payout records, rupee TDS deducted, tax regime, slab, other income, or deductions. Do not fabricate a tax amount. Explain why principal and rates do not establish FY taxable interest. Do not turn tdsPercent into a rupee credit.'
             : 'Follow the market research output contract exactly. The supplied opportunity records are the complete verified dataset for this request, not a sample to extrapolate from. If the dataset is empty, do not name or estimate any specific product or rate. Mention that corporate credit ratings are opinions and do not eliminate default or liquidity risk. Bank deposit insurance limits and eligibility must be verified from the official insurer source; do not imply unlimited protection.',
-        ].join('\\n\\n')
+        ].join('\n\n')
 
         const aiResponse = await fetchWithTimeout(
           `${config.baseUrl}/v1/execute`,
