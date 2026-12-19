@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { buildResearchPortfolioSummary } from '../server/routes/ai.js'
+import { buildResearchDepositFilter, buildResearchPortfolioSummary } from '../server/routes/ai.js'
 
 test('builds a compact maturity and concentration summary without raw/private fields', () => {
   const deposits = [
@@ -121,4 +121,26 @@ test('separates future maturities from past-due and closed holdings', () => {
   })
   assert.equal(summary.activeHoldingsCount, 2)
   assert.equal(summary.holdingsWithoutMaturityDate, 0)
+})
+
+
+test('scopes AI research database query to the selected holder when supplied', () => {
+  assert.deepEqual(
+    buildResearchDepositFilter('portfolio-owner-1', '  Priya Shah  '),
+    {
+      ownerUserId: 'portfolio-owner-1',
+      isDeleted: { $ne: true },
+      holderName: 'Priya Shah',
+    },
+  )
+})
+
+test('keeps whole-portfolio AI research when no holder filter is selected', () => {
+  assert.deepEqual(
+    buildResearchDepositFilter('portfolio-owner-1'),
+    {
+      ownerUserId: 'portfolio-owner-1',
+      isDeleted: { $ne: true },
+    },
+  )
 })
