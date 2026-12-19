@@ -5,7 +5,7 @@ const MAX_INSTRUMENT_TYPES = 12
 const MAX_TOP_HOLDINGS = 8
 
 const getAiPlatformConfig = () => ({
-  baseUrl: String(process.env.SERVER_AI_PLATFORM_URL || '').trim().replace(/\\/+$/, ''),
+  baseUrl: String(process.env.SERVER_AI_PLATFORM_URL || '').trim().replace(/\/+$/, ''),
   apiKey: String(process.env.SERVER_AI_PLATFORM_API_KEY || '').trim(),
 })
 
