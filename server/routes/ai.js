@@ -43,7 +43,11 @@ export const buildResearchPortfolioSummary = (deposits, asOf = new Date()) => {
   const instrumentTotals = new Map()
   const maturityTotals = new Map()
   const normalizedAsOf = toValidDate(asOf) || new Date()
-  const asOfDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(normalizedAsOf)
+  const dateParts = new Intl.DateTimeFormat('en', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(normalizedAsOf)
+  const datePart = (type) => dateParts.find((part) => part.type === type)?.value || ''
+  const asOfDate = `${datePart('year')}-${datePart('month')}-${datePart('day')}`
   const asOfDay = Date.parse(`${asOfDate}T00:00:00.000Z`)
   const normalizedHoldings = deposits.map((deposit) => {
     const principalAmount = Math.max(0, toFiniteNumber(deposit.principalAmount))
