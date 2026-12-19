@@ -60,7 +60,7 @@ function ResearchMarkdown({ content }) {
     const heading = line.match(/^(#{1,3})\s+(.+)$/)
     if (heading) {
       const level = heading[1].length
-      const Heading = level === 1 ? 'h3' : level === 2 ? 'h4' : 'h5'
+      const Heading = level <= 3 ? 'h3' : level === 4 ? 'h4' : 'h5'
       blocks.push(<Heading key={blocks.length}>{renderInlineMarkdown(heading[2], 'heading-' + blocks.length)}</Heading>)
       index += 1
       continue
