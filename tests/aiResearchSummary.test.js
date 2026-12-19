@@ -31,6 +31,8 @@ test('builds a compact maturity and concentration summary without raw/private fi
   assert.equal(summary.recordsAnalyzed, 2)
   assert.equal(summary.totalPrincipalAmount, 300000)
   assert.equal(summary.weightedAverageAnnualInterestRatePercent, 7.83)
+  assert.equal(summary.illustrativeAnnualizedInterestPotential, 23500)
+  assert.match(summary.illustrativeAnnualizedInterestPotentialNote, /not FY-specific accrued\/received interest, taxable income, or a tax estimate/)
   assert.deepEqual(summary.upcomingMaturityLadder, [
     { month: '2027-01', holdingCount: 1, principalAmount: 100000 },
     { month: '2027-02', holdingCount: 1, principalAmount: 200000 },
