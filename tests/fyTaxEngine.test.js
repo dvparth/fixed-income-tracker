@@ -360,6 +360,7 @@ test('Closed investments contribute only the interest attributable to the select
 
   assert.equal(breakdown.status, 'Closed')
   assert.equal(breakdown.estimatedTaxableInterest, 10000)
+  assert.equal(breakdown.estimatedInterestPaid, 10000)
   assert.equal(breakdown.estimatedTds, 0, 'A TDS percentage must not be treated as rupee TDS paid')
   assert.equal(breakdown.estimatedAdditionalTaxLiability, 0, 'Tax liability is calculated by the tax API, not an assumed slab')
 })
@@ -380,6 +381,7 @@ test('Investments maturing in the next FY contribute selected-FY accrual up to 3
   )
 
   assert.ok(breakdown.estimatedTaxableInterest > 0)
+  assert.equal(breakdown.estimatedInterestPaid, 0, 'Cumulative interest is not received before next-FY maturity')
   assert.ok(breakdown.estimatedTaxableInterest < 200000 * 0.0725)
   assert.equal(breakdown.maturityDate, '2026-07-01')
 })
