@@ -1,6 +1,6 @@
 import { buildCurrentMarketOpportunitySet, MARKET_OPPORTUNITY_CATEGORIES } from '../services/marketResearch.js'
 
-const optionalDate = (z) => z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).optional().nullable()
+const dateString = (z) => z.string().refine((value) => {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false\n  const parsed = new Date(`${value}T00:00:00.000Z`)\n  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value\n}, 'Date must be a valid YYYY-MM-DD calendar date')\nconst optionalDate = (z) => dateString(z).optional().nullable()
 
 export const registerMarketOpportunityRoutes = (app, dependencies) => {
   const {
@@ -34,7 +34,7 @@ export const registerMarketOpportunityRoutes = (app, dependencies) => {
     riskNotes: z.string().trim().max(800).optional().default(''),
     sourceName: z.string().trim().min(2).max(120),
     sourceUrl: z.string().url().refine((value) => value.startsWith('https://'), 'Source URL must use HTTPS'),
-    effectiveDate: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
+    effectiveDate: dateString(z),
     expiryDate: optionalDate(z),
     verificationStatus: z.enum(['pending', 'verified', 'rejected']).default('pending'),
     verifiedAt: z.string().datetime().optional(),
