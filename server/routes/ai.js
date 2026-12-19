@@ -231,7 +231,7 @@ export const registerAiRoutes = (app, dependencies) => {
           'Compact portfolio summary (INR):',
           JSON.stringify(portfolioSummary),
           'Return concise, readable Markdown. Begin with a short scope note about unavailable live market data.',
-        ].join('\\n\\n')
+        ].join('\n\n')
 
         const aiResponse = await fetchWithTimeout(
           `${config.baseUrl}/v1/execute`,
