@@ -660,6 +660,7 @@ export const requestJson = async (url, options = {}) => {
     const requestError = new Error(`${message}${requestIdSuffix}`)
     requestError.requestId = requestId || null
     requestError.status = response.status
+    requestError.payload = data
     throw requestError
   }
 
