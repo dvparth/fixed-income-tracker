@@ -143,3 +143,47 @@ const portfolioShareSchema = new mongoose.Schema(
 portfolioShareSchema.index({ ownerUserId: 1, guestUserId: 1 }, { unique: true })
 
 export const PortfolioShare = mongoose.model('PortfolioShare', portfolioShareSchema)
+
+const marketOpportunitySchema = new mongoose.Schema(
+  {
+    recordId: { type: String, required: true, unique: true, index: true },
+    productKey: { type: String, required: true, index: true },
+    category: { type: String, enum: ['government_security', 'bank_fd', 'corporate_bond'], required: true, index: true },
+    issuer: { type: String, required: true },
+    productName: { type: String, required: true },
+    instrumentType: { type: String, default: '' },
+    rateType: { type: String, enum: ['published_rate', 'coupon_rate', 'yield_to_maturity', 'discount_yield'], required: true },
+    annualRatePercent: { type: Number, required: true, min: 0, max: 100 },
+    tenureMonths: { type: Number, default: null, min: 0 },
+    maturityDate: { type: Date, default: null },
+    minimumInvestment: { type: Number, default: null, min: 0 },
+    maximumInvestment: { type: Number, default: null, min: 0 },
+    creditRating: { type: String, default: '' },
+    ratingAgency: { type: String, default: '' },
+    ratingScale: { type: String, enum: ['long_term', 'short_term', ''], default: '' },
+    payoutFrequency: { type: String, default: '' },
+    liquidityTerms: { type: String, default: '' },
+    eligibility: { type: String, default: '' },
+    riskNotes: { type: String, default: '' },
+    sourceName: { type: String, required: true },
+    sourceUrl: { type: String, required: true },
+    effectiveDate: { type: Date, required: true },
+    expiryDate: { type: Date, default: null },
+    verifiedAt: { type: Date, default: null },
+    verificationStatus: { type: String, enum: ['pending', 'verified', 'rejected'], default: 'pending', index: true },
+    verifiedByUserId: { type: String, default: '' },
+    status: { type: String, enum: ['active', 'superseded', 'withdrawn'], default: 'active', index: true },
+    version: { type: Number, required: true, default: 1 },
+    supersedesRecordId: { type: String, default: '' },
+    createdByUserId: { type: String, required: true },
+  },
+  {
+    collection: 'marketOpportunities',
+    versionKey: false,
+    timestamps: true,
+  },
+)
+
+marketOpportunitySchema.index({ category: 1, status: 1, verificationStatus: 1, verifiedAt: -1 })
+
+export const MarketOpportunity = mongoose.model('MarketOpportunity', marketOpportunitySchema)
