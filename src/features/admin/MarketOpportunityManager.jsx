@@ -60,14 +60,13 @@ function Field({ label, name, value, onChange, type = 'text', required = false, 
 export default function MarketOpportunityManager() {
   const [form, setForm] = useState(emptyForm)
   const [records, setRecords] = useState([])
-  const [isLoading, setIsLoading] = useState(false)
+  const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
 
   useEffect(() => {
     let ignore = false
-    setIsLoading(true)
     fetch('/api/admin/market-opportunities', { credentials: 'include', headers: { Accept: 'application/json' } })
       .then(async (response) => {
         const result = await response.json().catch(() => ({}))
