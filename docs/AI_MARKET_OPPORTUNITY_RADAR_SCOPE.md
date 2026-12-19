@@ -110,7 +110,7 @@ For the MVP, reviewed manual entry or controlled upload is acceptable if automat
 
 ### Current implementation boundary
 
-The current implementation stores reviewed records in the `marketOpportunities` collection. An administrator creates each record through `POST /api/admin/market-opportunities`; a record appears to users only when its verification status is `verified`, its status is `active`, its source URL is HTTPS, its effective/expiry dates are valid, and its category-specific freshness window has not elapsed. `GET /api/market-opportunities` returns only eligible current records. Creating a new version can supersede an earlier record with the same product key.
+The current implementation stores reviewed records in the `marketOpportunities` collection. An administrator enters and reviews records in the dashboard's Market Opportunity Catalogue (backed by `POST /api/admin/market-opportunities`); a record appears to users only when its verification status is `verified`, its status is `active`, its source URL is HTTPS, its effective/expiry dates are valid, and its category-specific freshness window has not elapsed. `GET /api/market-opportunities` returns only eligible current records. Creating a new version can supersede an earlier record with the same product key.
 
 This is a controlled catalogue, not an automatic market-data feed. No bank, exchange, rating-agency or government website is currently scraped or polled by the application. The AI model is not a search engine: it explains only the verified records supplied by YieldFlow. Until a source connector or reviewed record-entry process populates the catalogue, the correct user-facing result is that no current verified opportunities are available—not invented market rates.
 
