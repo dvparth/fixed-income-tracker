@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { buildResearchDepositFilter, buildResearchPortfolioSummary } from '../server/routes/ai.js'
+import { applyResearchScope, buildResearchDepositFilter, buildResearchPortfolioSummary, containResearchReply } from '../server/routes/ai.js'
 
 test('builds a compact maturity and concentration summary without raw/private fields', () => {
   const deposits = [
@@ -143,4 +143,38 @@ test('keeps whole-portfolio AI research when no holder filter is selected', () =
       isDeleted: { $ne: true },
     },
   )
+})
+
+
+test('explicitly excludes closed investments before any AI summary aggregation', () => {
+  const deposits = [
+    { instrumentType: 'Bank FD', principalAmount: 100000, interestRate: 7, status: 'Active' },
+    { instrumentType: 'SCSS', principalAmount: 500000, interestRate: 8, status: 'Closed' },
+    { instrumentType: 'NSC', principalAmount: 250000, interestRate: 7.7, closureDate: '2026-01-01' },
+  ]
+
+  const scoped = applyResearchScope(deposits, 'Review my portfolio but do not include closed investments.')
+  assert.equal(scoped.length, 1)
+  assert.equal(scoped[0].instrumentType, 'Bank FD')
+
+  const summary = buildResearchPortfolioSummary(scoped, '2026-12-19')
+  assert.equal(summary.recordsAnalyzed, 1)
+  assert.equal(summary.totalPrincipalAmount, 100000)
+  assert.equal(JSON.stringify(summary).includes('SCSS'), false)
+  assert.equal(JSON.stringify(summary).includes('NSC'), false)
+})
+
+test('does not apply closed-investment exclusion unless requested', () => {
+  const deposits = [
+    { instrumentType: 'Bank FD', principalAmount: 100000, status: 'Active' },
+    { instrumentType: 'SCSS', principalAmount: 500000, status: 'Closed' },
+  ]
+  assert.equal(applyResearchScope(deposits, 'Review my portfolio.').length, 2)
+})
+
+test('contains model output to a strict maximum word count', () => {
+  const reply = Array.from({ length: 400 }, (_, index) => `word${index}`).join(' ')
+  const contained = containResearchReply(reply, 350)
+  assert.equal(contained.split(/\\s+/).length, 351) // 350 words plus truncation marker
+  assert.ok(contained.endsWith('…'))
 })
