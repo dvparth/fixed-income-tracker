@@ -39,22 +39,32 @@ const toValidDate = (value) => {
  * The database query is capped at 150 records; the prompt receives aggregates
  * plus at most eight representative holdings rather than every raw record.
  */
-export const buildResearchPortfolioSummary = (deposits) => {
+export const buildResearchPortfolioSummary = (deposits, asOf = new Date()) => {
   const instrumentTotals = new Map()
   const maturityTotals = new Map()
+  const normalizedAsOf = toValidDate(asOf) || new Date()
+  const asOfDay = Date.UTC(normalizedAsOf.getUTCFullYear(), normalizedAsOf.getUTCMonth(), normalizedAsOf.getUTCDate())
   const normalizedHoldings = deposits.map((deposit) => {
     const principalAmount = Math.max(0, toFiniteNumber(deposit.principalAmount))
     const annualInterestRatePercent = toFiniteNumber(deposit.interestRate)
     const instrumentType = String(deposit.instrumentType || 'Unspecified').slice(0, 40)
     const status = String(deposit.status || 'Unknown').slice(0, 24)
-    const maturityDate = toValidDate(deposit.closureDate || deposit.maturityDate)
+    const normalizedStatus = status.toLowerCase()
+    const closureDate = toValidDate(deposit.closureDate)
+    const isClosed = Boolean(closureDate)
+      || /^(closed|matured|redeemed|withdrawn|cancelled|canceled|terminated)$/.test(normalizedStatus)
+    const maturityDate = toValidDate(deposit.maturityDate)
+    const maturityDay = maturityDate
+      ? Date.UTC(maturityDate.getUTCFullYear(), maturityDate.getUTCMonth(), maturityDate.getUTCDate())
+      : null
+    const isPastMaturity = !isClosed && maturityDay !== null && maturityDay < asOfDay
 
     const instrument = instrumentTotals.get(instrumentType) || { count: 0, principalAmount: 0 }
     instrument.count += 1
     instrument.principalAmount += principalAmount
     instrumentTotals.set(instrumentType, instrument)
 
-    if (maturityDate) {
+    if (!isClosed && maturityDate && !isPastMaturity) {
       const month = maturityDate.toISOString().slice(0, 7)
       const maturity = maturityTotals.get(month) || { count: 0, principalAmount: 0 }
       maturity.count += 1
@@ -63,11 +73,9 @@ export const buildResearchPortfolioSummary = (deposits) => {
     }
 
     return {
-      instrumentType,
-      principalAmount,
-      annualInterestRatePercent,
+      instrumentType, principalAmount, annualInterestRatePercent,
       maturityMonth: maturityDate ? maturityDate.toISOString().slice(0, 7) : null,
-      status,
+      status, isClosed, isPastMaturity,
       payoutMode: String(deposit.payoutMode || '').slice(0, 24),
       tdsPercent: toFiniteNumber(deposit.tdsPercent),
     }
@@ -75,17 +83,12 @@ export const buildResearchPortfolioSummary = (deposits) => {
 
   const totalPrincipalAmount = normalizedHoldings.reduce((sum, item) => sum + item.principalAmount, 0)
   const weightedRateNumerator = normalizedHoldings.reduce(
-    (sum, item) => sum + item.principalAmount * item.annualInterestRatePercent,
-    0,
+    (sum, item) => sum + item.principalAmount * item.annualInterestRatePercent, 0,
   )
-  const rates = normalizedHoldings
-    .map((item) => item.annualInterestRatePercent)
-    .filter((rate) => rate > 0)
+  const rates = normalizedHoldings.map((item) => item.annualInterestRatePercent).filter((rate) => rate > 0)
   const instrumentBreakdown = [...instrumentTotals.entries()]
     .map(([instrumentType, totals]) => ({
-      instrumentType,
-      holdingCount: totals.count,
-      principalAmount: roundCurrency(totals.principalAmount),
+      instrumentType, holdingCount: totals.count, principalAmount: roundCurrency(totals.principalAmount),
     }))
     .sort((a, b) => b.principalAmount - a.principalAmount)
   const cappedInstrumentBreakdown = instrumentBreakdown.slice(0, MAX_INSTRUMENT_TYPES)
@@ -101,34 +104,31 @@ export const buildResearchPortfolioSummary = (deposits) => {
   const maturityLadder = [...maturityTotals.entries()]
     .sort(([monthA], [monthB]) => monthA.localeCompare(monthB))
     .map(([month, totals]) => ({
-      month,
-      holdingCount: totals.count,
-      principalAmount: roundCurrency(totals.principalAmount),
+      month, holdingCount: totals.count, principalAmount: roundCurrency(totals.principalAmount),
     }))
   const cappedMaturityLadder = maturityLadder.slice(0, MAX_MATURITY_BUCKETS)
   if (maturityLadder.length > MAX_MATURITY_BUCKETS) {
     const omitted = maturityLadder.slice(MAX_MATURITY_BUCKETS)
     cappedMaturityLadder.push({
-      month: 'Later maturities (combined)',
+      month: 'Later upcoming maturities (combined)',
       holdingCount: omitted.reduce((sum, item) => sum + item.holdingCount, 0),
       principalAmount: roundCurrency(omitted.reduce((sum, item) => sum + item.principalAmount, 0)),
     })
   }
 
+  const closedHoldings = normalizedHoldings.filter((item) => item.isClosed)
+  const pastMaturityHoldings = normalizedHoldings.filter((item) => item.isPastMaturity)
+  const activeHoldings = normalizedHoldings.filter((item) => !item.isClosed && !item.isPastMaturity)
   const topHoldings = [...normalizedHoldings]
     .sort((a, b) => b.principalAmount - a.principalAmount)
     .slice(0, MAX_TOP_HOLDINGS)
     .map(({ instrumentType, principalAmount, annualInterestRatePercent, maturityMonth, status, payoutMode, tdsPercent }) => ({
-      instrumentType,
-      principalAmount: roundCurrency(principalAmount),
-      annualInterestRatePercent,
-      maturityMonth,
-      status,
-      payoutMode,
-      tdsPercent,
+      instrumentType, principalAmount: roundCurrency(principalAmount), annualInterestRatePercent,
+      maturityMonth, status, payoutMode, tdsPercent,
     }))
 
   return {
+    asOfDate: normalizedAsOf.toISOString().slice(0, 10),
     currency: 'INR',
     recordsAnalyzed: normalizedHoldings.length,
     totalPrincipalAmount: roundCurrency(totalPrincipalAmount),
@@ -137,9 +137,18 @@ export const buildResearchPortfolioSummary = (deposits) => {
       : null,
     lowestAnnualInterestRatePercent: rates.length ? Math.min(...rates) : null,
     highestAnnualInterestRatePercent: rates.length ? Math.max(...rates) : null,
-    holdingsWithoutMaturityDate: normalizedHoldings.filter((item) => !item.maturityMonth).length,
+    activeHoldingsCount: activeHoldings.length,
+    closedHoldings: {
+      holdingCount: closedHoldings.length,
+      principalAmount: roundCurrency(closedHoldings.reduce((sum, item) => sum + item.principalAmount, 0)),
+    },
+    pastMaturityNotMarkedClosed: {
+      holdingCount: pastMaturityHoldings.length,
+      principalAmount: roundCurrency(pastMaturityHoldings.reduce((sum, item) => sum + item.principalAmount, 0)),
+    },
+    holdingsWithoutMaturityDate: activeHoldings.filter((item) => !item.maturityMonth).length,
+    upcomingMaturityLadder: cappedMaturityLadder,
     instrumentBreakdown: cappedInstrumentBreakdown,
-    maturityLadder: cappedMaturityLadder,
     largestHoldings: topHoldings,
     note: deposits.length >= 150
       ? 'Summary is based on the first 150 matching portfolio records.'
@@ -219,12 +228,14 @@ export const registerAiRoutes = (app, dependencies) => {
         const question = String(request.body?.question || '').trim()
         const systemPrompt = [
           'You are YieldFlow, an educational fixed-income portfolio research assistant for an Indian investor.',
-          'Analyze only supplied portfolio facts. Do not invent market prices, RBI announcements, current FD rates, bond yields, tax rules, citations, or publication dates.',
-          'No live web search or market-data feed is connected. Clearly state current market trends could not be independently verified; distinguish general background knowledge from time-sensitive facts.',
-          'Review concentration and diversification, maturity ladder and reinvestment timing, interest-rate sensitivity, liquidity and payout considerations, and tax/TDS points to verify.',
-          'Identify missing information and assumptions. Do not issue guaranteed-return claims or personalized buy/sell orders. Explain risks and suggest questions for a qualified financial professional.',
-          'Never request or infer account numbers, holder identity, or other confidential details.',
-          'The supplied context is an aggregate summary, not a complete transaction ledger. Do not infer details that are not present.',
+          'Use only supplied portfolio facts for portfolio-specific conclusions. Never invent current rates, RBI announcements, market prices, tax provisions, citations, sources, or dates. No live market-data or web connection is available.',
+          'The asOfDate in the supplied summary is the analysis date. Discuss only upcomingMaturityLadder as future cash flows. Never describe past maturities as upcoming or closed holdings as future reinvestment needs.',
+          'Treat pastMaturityNotMarkedClosed as records needing status verification, not as confirmed available cash. Treat closedHoldings separately and do not assume proceeds remain available.',
+          'Tax accuracy rules: 54EC bonds provide a conditional capital-gains exemption subject to statutory requirements; do not call their interest tax-exempt. Interest on 54EC bonds is generally taxable; no-TDS treatment does not mean tax-free. NSC accrued interest is generally taxable; any deduction for deemed reinvestment depends on the investor, tax regime, and applicable limits. Do not give definitive personal tax advice. Flag issuer/issue-specific terms and current law for verification.',
+          'Review concentration, future maturity timing, liquidity, rate sensitivity, payout mode, and data gaps. Separate observations from assumptions and label anything that cannot be established from the supplied fields.',
+          'Do not issue guaranteed-return claims or personalized buy/sell orders. Suggest practical questions for a qualified financial or tax professional. Never request or infer account numbers, holder identity, or confidential details.',
+          'The supplied context is an aggregate summary, not a complete ledger. Do not infer holdings, cash availability, tax eligibility, or product terms that are not present.',
+          'Keep the answer to 600 words or fewer, use at most one compact table, and avoid repeating every data point. Finish with a short What to verify next checklist.',
         ].join(' ')
         const userPrompt = [
           question ? `Investor question: ${question}` : 'Review this fixed-income portfolio and identify useful considerations.',
@@ -248,7 +259,7 @@ export const registerAiRoutes = (app, dependencies) => {
                 { role: 'system', content: systemPrompt },
                 { role: 'user', content: userPrompt },
               ],
-              options: { temperature: 0.2, maxTokens: 1400 },
+              options: { temperature: 0.2, maxTokens: 1800 },
               metadata: { application: 'yieldflow', operation: 'investment-research' },
             }),
           },
