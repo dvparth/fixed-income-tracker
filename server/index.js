@@ -29,6 +29,7 @@ import {
 } from '../shared/systemBackup.js'
 import { registerAdminRoutes } from './routes/admin.js'
 import { registerAiRoutes } from './routes/ai.js'
+import { registerMarketOpportunityRoutes } from './routes/marketOpportunities.js'
 import { registerAuthRoutes } from './routes/auth.js'
 import { registerBackupRoutes } from './routes/backup.js'
 import { registerInvestmentImportRoutes } from './routes/investmentImport.js'
@@ -43,6 +44,7 @@ import { generateInterestEvents } from '../src/features/deposits/depositModel.js
 import {
   Deposit,
   MasterData,
+  MarketOpportunity,
   PortfolioMutationGuard,
   PortfolioShare,
   SalarySaving,
@@ -335,6 +337,7 @@ const routeDependencies = {
   DEMO_PORTFOLIO_LABEL,
   Deposit,
   MasterData,
+  MarketOpportunity,
   PortfolioShare,
   SESSION_COOKIE_NAME,
   SalarySaving,
@@ -353,6 +356,7 @@ const routeDependencies = {
 registerSystemRoutes(app, routeDependencies)
 
 registerAiRoutes(app, { ...routeDependencies, rateLimit, ipKeyGenerator })
+registerMarketOpportunityRoutes(app, routeDependencies)
 
 registerAuthRoutes(app, routeDependencies)
 
