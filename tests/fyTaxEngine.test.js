@@ -428,3 +428,24 @@ test('Owner FY summary retains closed holdings and future maturities in the same
   )
   assert.ok(summary.ownerWiseSummary[0].totalEstimatedTaxableInterest > 10000)
 })
+
+
+test('Quarterly cumulative FD excludes maturity date and matches bank benchmark', () => {
+  const investment = {
+    principal: 371500,
+    annualRate: 0.0645,
+    valueDate: '2026-06-11',
+    maturityDate: '2027-08-29',
+    interestCalculationFrequency: 'Quarterly',
+    interestPayoutFrequency: 'At maturity',
+  }
+  const bankMaturityAmount = 401577
+  const accruedInterest = calculateFinancialYearInterestAccruals(investment)
+    .reduce((sum, entry) => sum + entry.interestAccrued, 0)
+  const estimatedMaturityAmount = investment.principal + accruedInterest
+
+  assert.ok(
+    Math.abs(estimatedMaturityAmount - bankMaturityAmount) <= 1,
+    `Expected maturity amount near ${bankMaturityAmount}, received ${estimatedMaturityAmount}`,
+  )
+})
