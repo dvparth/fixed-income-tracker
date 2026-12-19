@@ -31,6 +31,27 @@ test('Quarterly calculation + quarterly payout stays non-compounding', () => {
   assert.equal(normalized.calculationFrequency, 'SIMPLE')
 })
 
+test('Periodic-payout FD settles its final partial payout period at maturity', () => {
+  const breakdown = estimateInvestmentTaxView(
+    {
+      principal: 200000,
+      annualRate: 0.0725,
+      valueDate: '2025-01-01',
+      maturityDate: '2025-08-15',
+      interestCalculationFrequency: 'Quarterly',
+      interestPayoutFrequency: 'Quarterly',
+    },
+    parseFinancialYearLabel('2025-26'),
+  )
+
+  assert.ok(breakdown.estimatedInterestAccrued > 0)
+  assert.equal(
+    breakdown.estimatedInterestPaid,
+    breakdown.estimatedInterestAccrued,
+    'Quarterly payout deposits should settle the final broken period on maturity',
+  )
+})
+
 test('SCSS rounds each simple-interest calendar-quarter payment to the nearest rupee', () => {
   const principal = 1500000
   const annualRate = 0.0725
