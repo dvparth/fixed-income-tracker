@@ -45,10 +45,11 @@ test('Periodic-payout FD settles its final partial payout period at maturity', (
   )
 
   assert.ok(breakdown.estimatedInterestAccrued > 0)
+  assert.equal(breakdown.estimatedInterestAccrued, 5403)
   assert.equal(
     breakdown.estimatedInterestPaid,
-    breakdown.estimatedInterestAccrued,
-    'Quarterly payout deposits should settle the final broken period on maturity',
+    8978,
+    'Cash basis includes the prior-FY quarter paid on 1 April and the final stub settled at maturity',
   )
 })
 
@@ -133,8 +134,8 @@ test('Simple + At maturity compounds for row-19 style case', () => {
   assert.equal(breakdown.calculationFrequency, 'QUARTERLY')
   assert.equal(breakdown.payoutFrequency, 'CUMULATIVE')
   assert.ok(
-    breakdown.estimatedTaxableInterest >= 8300 && breakdown.estimatedTaxableInterest <= 8450,
-    `Expected compounded FY taxable interest near 8370, received ${breakdown.estimatedTaxableInterest}`,
+    breakdown.estimatedTaxableInterest >= 8200 && breakdown.estimatedTaxableInterest <= 8350,
+    `Expected maturity-date-exclusive compounded FY taxable interest near 8285, received ${breakdown.estimatedTaxableInterest}`,
   )
 })
 
@@ -366,7 +367,7 @@ test('Yearly compounding distributes FY accruals across a 5-year at-maturity dep
     '2023-24': 41013,
     '2024-25': 43801,
     '2025-26': 46780,
-    '2026-27': 8658,
+    '2026-27': 8302,
   }
 
   accruals.forEach((entry) => {
@@ -527,7 +528,7 @@ test('SCSS maturity on quarter-end pays the final quarter in the maturity FY', (
   )
 
   assert.equal(breakdown.estimatedInterestAccrued, 8200)
-  assert.equal(breakdown.estimatedInterestPaid, 8200)
+  assert.equal(breakdown.estimatedInterestPaid, 10250)
 })
 
 test('SCSS prorates a broken first quarter using actual days in that calendar quarter', () => {
