@@ -45,6 +45,24 @@ export const buildResearchDepositFilter = (ownerUserId, holderName = '') => ({
   ...(String(holderName || '').trim() ? { holderName: String(holderName).trim() } : {}),
 })
 
+export const isClosedResearchInvestment = (deposit) => {
+  const status = String(deposit?.status || '').trim().toLowerCase()
+  return Boolean(toValidDate(deposit?.closureDate))
+    || /^(closed|matured|redeemed|withdrawn|cancelled|canceled|terminated)$/.test(status)
+}
+
+export const applyResearchScope = (deposits, question = '') => {
+  const q = String(question || '').toLowerCase()
+  const excludesClosed = /\\b(exclude|excluding|without|omit|leave out|do not include|don't include|dont include|not include|only active|active only|open only)\\b/.test(q)
+    && /\\b(closed|matured|redeemed|withdrawn|terminated|inactive)\\b/.test(q)
+  return excludesClosed ? deposits.filter((deposit) => !isClosedResearchInvestment(deposit)) : deposits
+}
+
+export const containResearchReply = (reply, maxWords = 350) => {
+  const words = String(reply || '').trim().split(/\\s+/).filter(Boolean)
+  return words.length > maxWords ? `${words.slice(0, maxWords).join(' ')} …` : words.join(' ')
+}
+
 export const buildResearchPortfolioSummary = (deposits, asOf = new Date()) => {
   const instrumentTotals = new Map()
   const maturityTotals = new Map()
@@ -236,27 +254,30 @@ export const registerAiRoutes = (app, dependencies) => {
           return
         }
 
-        // Send bounded aggregates and a few representative holdings, never raw
-        // documents or account/holder identifiers, notes, branches, or record IDs.
-        const portfolioSummary = buildResearchPortfolioSummary(deposits)
         const question = String(request.body?.question || '').trim()
+        // Apply explicit exclusions before aggregation: excluded holdings cannot
+        // leak through totals, breakdowns, maturity buckets, or top holdings.
+        const scopedDeposits = applyResearchScope(deposits, question)
+        if (!scopedDeposits.length) {
+          response.status(400).json({ message: 'No investments match the requested research scope.' })
+          return
+        }
+        const portfolioSummary = buildResearchPortfolioSummary(scopedDeposits)
         const systemPrompt = [
-          'You are YieldFlow, an educational fixed-income portfolio research assistant for an Indian investor.',
-          'Use only supplied portfolio facts for portfolio-specific conclusions. Never invent current rates, RBI announcements, market prices, tax provisions, citations, sources, or dates. No live market-data or web connection is available.',
-          'The asOfDate in the supplied summary is the analysis date. Discuss only upcomingMaturityLadder as future cash flows. Never describe past maturities as upcoming or closed holdings as future reinvestment needs.',
-          'Treat pastMaturityNotMarkedClosed as records needing status verification, not as confirmed available cash. Treat closedHoldings separately and do not assume proceeds remain available.',
-          'Tax accuracy rules: 54EC bonds provide a conditional capital-gains exemption subject to statutory requirements; do not call their interest tax-exempt. Interest on 54EC bonds is generally taxable; no-TDS treatment does not mean tax-free. NSC accrued interest is generally taxable; any deduction for deemed reinvestment depends on the investor, tax regime, and applicable limits. Do not give definitive personal tax advice. Flag issuer/issue-specific terms and current law for verification.',
-          'Review concentration, future maturity timing, liquidity, rate sensitivity, payout mode, and data gaps. Separate observations from assumptions and label anything that cannot be established from the supplied fields.',
-          'Do not issue guaranteed-return claims or personalized buy/sell orders. Suggest practical questions for a qualified financial or tax professional. Never request or infer account numbers, holder identity, or confidential details.',
-          'The supplied context is an aggregate summary, not a complete ledger. Do not infer holdings, cash availability, tax eligibility, or product terms that are not present.',
-          'Keep the answer to 600 words or fewer, use at most one compact table, and avoid repeating every data point. Finish with a short What to verify next checklist.',
+          'You are YieldFlow’s senior Indian fixed-income MARKET ANALYST. Act with the discipline of a professional market analyst: assess portfolio structure, interest-rate and reinvestment exposure, liquidity, concentration, and material risks. Be neutral, precise, and evidence-led.',
+          'HARD SCOPE RULE: the investor question defines the requested analysis scope. Every explicit inclusion or exclusion is mandatory. Never mention, summarize, count, estimate, or infer excluded investments. The supplied portfolio summary has already been filtered for recognized exclusions; treat it as the complete permitted dataset. Never reintroduce omitted holdings.',
+          'Use only supplied portfolio facts for portfolio-specific conclusions. Never invent current rates, RBI announcements, market prices, tax provisions, citations, sources, or dates. No live market-data or web connection is available. Clearly distinguish supplied facts, analytical interpretation, and unknowns.',
+          'The asOfDate in the supplied summary is the analysis date. Discuss only upcomingMaturityLadder as future cash flows. Never describe past maturities as upcoming or assume closed holdings are available for reinvestment.',
+          'Tax accuracy: 54EC bonds provide a conditional capital-gains exemption subject to statutory requirements; do not call their interest tax-exempt. Interest on 54EC bonds is generally taxable; no-TDS treatment does not mean tax-free. NSC accrued interest is generally taxable; any deduction for deemed reinvestment depends on investor, tax regime, and applicable limits. Do not give definitive personal tax advice.',
+          'Do not issue guaranteed-return claims or personalized buy/sell orders. Flag missing data and recommend verification where needed. Never request or infer account numbers, holder identity, or confidential details.',
+          'OUTPUT CONTRACT: return Markdown with exactly these four headings, in this order: ## Executive view; ## Key observations; ## Risks and caveats; ## What to verify next. Executive view: at most 2 sentences. Key observations: at most 3 bullets. Risks and caveats: at most 2 bullets. What to verify next: at most 3 short checklist bullets. Maximum 250 words total. No tables, no introductory preamble, no repeated portfolio dump, and no extra headings.',
         ].join(' ')
         const userPrompt = [
-          question ? `Investor question: ${question}` : 'Review this fixed-income portfolio and identify useful considerations.',
-          'Compact portfolio summary (INR):',
+          question ? `Investor instruction (follow all scope constraints exactly): ${question}` : 'Review the permitted fixed-income portfolio scope as a market analyst.',
+          'Permitted portfolio summary (INR; excluded holdings are not present):',
           JSON.stringify(portfolioSummary),
-          'Return concise, readable Markdown. Begin with a short scope note about unavailable live market data.',
-        ].join('\n\n')
+          'Follow the output contract exactly. If the supplied data cannot support a requested conclusion, say so briefly rather than filling gaps.',
+        ].join('\\n\\n')
 
         const aiResponse = await fetchWithTimeout(
           `${config.baseUrl}/v1/execute`,
@@ -273,7 +294,7 @@ export const registerAiRoutes = (app, dependencies) => {
                 { role: 'system', content: systemPrompt },
                 { role: 'user', content: userPrompt },
               ],
-              options: { temperature: 0.2, maxTokens: 1800 },
+              options: { temperature: 0.1, maxTokens: 900 },
               metadata: { application: 'yieldflow', operation: 'investment-research' },
             }),
           },
@@ -286,7 +307,7 @@ export const registerAiRoutes = (app, dependencies) => {
           return
         }
         const result = await aiResponse.json()
-        const reply = String(result.reply || '').trim()
+        const reply = containResearchReply(result.reply, 350)
         if (!reply) {
           response.status(502).json({ message: 'The AI service returned an empty response.' })
           return
