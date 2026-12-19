@@ -155,7 +155,7 @@ const getFinancialYearLabelFromDate = (date) => {
 
 const isScssInvestment = (investment = {}) => {
   const type = normalizeText(investment.investmentType || investment.instrumentType)
-  return /\\bscss\\b/.test(type) || /senior citizens? savings scheme/.test(type)
+  return /\bscss\b/.test(type) || /senior citizens? savings scheme/.test(type)
 }
 
 const getFirstWeekdayAfter = (date) => {
@@ -172,6 +172,7 @@ const buildScssTimeline = (investment, selectedFinancialYear, valueDate, maturit
   let selectedAccrued = 0
   let selectedPaid = 0
   let totalInterest = 0
+  const quarterDiagnostics = []
   const startQuarterMonth = Math.floor(valueDate.getMonth() / 3) * 3
   let quarterStart = new Date(valueDate.getFullYear(), startQuarterMonth, 1)
 
@@ -184,12 +185,27 @@ const buildScssTimeline = (investment, selectedFinancialYear, valueDate, maturit
     const quarterInterest = principal * annualRate / 4
     // SCSS broken-quarter interest is prorated by actual days in that calendar quarter.
     // Scheme interest is rounded to the nearest rupee for each quarterly payment.
-    const periodInterest = roundAmount((daysInPeriod * quarterInterest) / daysInQuarter)
+    const proratedInterest = (daysInPeriod * quarterInterest) / daysInQuarter
+    const periodInterest = roundAmount(proratedInterest)
     const accrualDate = periodEnd
     const isMaturityQuarter = periodEnd.getTime() === maturityDate.getTime() && maturityDate.getTime() < quarterEnd.getTime()
     const paymentDate = isMaturityQuarter ? maturityDate : getFirstWeekdayAfter(quarterEnd)
     const accrualFY = getFinancialYearLabelFromDate(accrualDate)
     const paymentFY = getFinancialYearLabelFromDate(paymentDate)
+    quarterDiagnostics.push({
+      quarterStart: toYmd(quarterStart),
+      quarterEnd: toYmd(quarterEnd),
+      accrualStart: toYmd(periodStart),
+      accrualEnd: toYmd(periodEnd),
+      daysAccrued: daysInPeriod,
+      daysInQuarter,
+      fullQuarterInterest: Math.round(quarterInterest * 100) / 100,
+      proratedInterest: Math.round(proratedInterest * 100) / 100,
+      roundedQuarterInterest: periodInterest,
+      accrualFinancialYear: accrualFY,
+      paymentDate: toYmd(paymentDate),
+      paymentFinancialYear: paymentFY,
+    })
 
     addToFinancialYearMap(financialYearMap, accrualFY, 'interestAccrued', periodInterest)
     addToFinancialYearMap(financialYearMap, paymentFY, 'interestPaid', periodInterest)
@@ -216,6 +232,17 @@ const buildScssTimeline = (investment, selectedFinancialYear, valueDate, maturit
     maturityDate,
     principal,
     annualRate,
+    calculationDiagnostic: {
+      method: 'SCSS calendar-quarter simple interest',
+      detectedAsScss: true,
+      sourceInstrumentType: String(investment.investmentType || investment.instrumentType || ''),
+      principal,
+      annualRatePercent: Math.round(annualRate * 10000) / 100,
+      valueDate: toYmd(valueDate),
+      maturityDate: toYmd(maturityDate),
+      rounding: 'Each quarter rounded to nearest rupee',
+      quarterBreakdown: quarterDiagnostics,
+    },
     accrualByFinancialYear,
     totalInterest: roundAmount(totalInterest),
     selectedFinancialYearInterest: hasSelectedFinancialYear ? roundAmount(selectedAccrued) : 0,
@@ -702,6 +729,7 @@ export const estimateInvestmentTaxView = (investment, selectedFY, ownerTaxProfil
     accountNumber: String(investment.accountNumber || '').trim(),
     status: String(investment.status || '').trim() || 'Open',
     financialYearBreakdown: timeline.accrualByFinancialYear,
+    calculationDiagnostic: timeline.calculationDiagnostic || null,
   }
 }
 
