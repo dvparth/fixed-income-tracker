@@ -295,7 +295,7 @@ export const registerPortfolioRoutes = (app, dependencies) => {
             updated = await SalarySaving.findOneAndUpdate(
               { id: request.params.id, ownerUserId: request.portfolioContext.ownerUserId },
               { ...payload, updatedByUserId: request.sessionUser.id },
-              { new: true, runValidators: true, session },
+              { returnDocument: 'after', runValidators: true, session },
             ).lean()
             if (updated) {
               await writeAdminAuditLog({
@@ -318,7 +318,7 @@ export const registerPortfolioRoutes = (app, dependencies) => {
         updated = await SalarySaving.findOneAndUpdate(
           { id: request.params.id, ownerUserId: request.portfolioContext.ownerUserId },
           { ...payload, updatedByUserId: request.sessionUser.id },
-          { new: true, runValidators: true },
+          { returnDocument: 'after', runValidators: true },
         ).lean()
         if (updated) {
           await writeAdminAuditLog({
@@ -418,7 +418,7 @@ export const registerPortfolioRoutes = (app, dependencies) => {
           ownerUserId: request.portfolioContext.ownerUserId,
           ...normalized,
         },
-        { new: true, upsert: true, setDefaultsOnInsert: true },
+        { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true },
       ).lean()
       const updatedNormalized = normalizeMasterData(updated)
       const renamedDepositCount = await propagateMasterRenames(

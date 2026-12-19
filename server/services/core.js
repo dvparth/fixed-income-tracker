@@ -1126,7 +1126,7 @@ export const createCoreServices = (dependencies) => {
           lastLoginAt: new Date(),
         },
       },
-      { new: true, upsert: true, setDefaultsOnInsert: true },
+      { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true },
     )
 
     return normalizeUserDoc(upsertedUser.toObject())
@@ -1430,7 +1430,7 @@ export const createCoreServices = (dependencies) => {
     return PortfolioMutationGuard.findOneAndUpdate(
       { ownerUserId },
       { $inc: { revision: 1 } },
-      { new: true, upsert: true, setDefaultsOnInsert: true, session },
+      { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true, session },
     ).lean()
   }
 
@@ -1525,7 +1525,7 @@ export const createCoreServices = (dependencies) => {
             updatedByUserId: actor.id,
           },
         },
-        { new: true, upsert: false, session },
+        { returnDocument: 'after', upsert: false, session },
       ).lean()
 
       if (!updated) {

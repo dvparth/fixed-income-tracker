@@ -240,7 +240,7 @@ export const registerInvestmentRoutes = (app, dependencies) => {
               ownerUserId: request.portfolioContext.ownerUserId,
               updatedByUserId: request.sessionUser.id,
             },
-            { new: true, upsert: false, runValidators: true, session },
+            { returnDocument: 'after', upsert: false, runValidators: true, session },
           ).lean()
           if (!updated) {
             const error = new Error('Deposit not found')
@@ -300,7 +300,7 @@ export const registerInvestmentRoutes = (app, dependencies) => {
           ownerUserId: request.portfolioContext.ownerUserId,
           updatedByUserId: request.sessionUser.id,
         },
-        { new: true, upsert: false, runValidators: true },
+        { returnDocument: 'after', upsert: false, runValidators: true },
       ).lean()
     }
 
@@ -450,7 +450,7 @@ export const registerInvestmentRoutes = (app, dependencies) => {
             ownerUserId,
             updatedByUserId: request.sessionUser.id,
           },
-          { new: true, upsert: false, session },
+          { returnDocument: 'after', upsert: false, session },
         ).lean()
         if (!savedParent) {
           const conflict = new Error('The parent investment was closed or changed before renewal.')
@@ -481,7 +481,7 @@ export const registerInvestmentRoutes = (app, dependencies) => {
               },
               updatedByUserId: request.sessionUser.id,
             },
-            { new: true, session },
+            { returnDocument: 'after', session },
           ).lean()
           if (!updatedSaving || !source) {
             throw new Error(`Could not update salary month ${source?.saving.salaryMonth || allocation.salarySavingId}.`)
@@ -569,7 +569,7 @@ export const registerInvestmentRoutes = (app, dependencies) => {
         deletedAt: new Date().toISOString(),
         updatedByUserId: request.sessionUser.id,
       },
-      { new: true, upsert: false },
+      { returnDocument: 'after', upsert: false },
     ).lean()
 
     await writeAdminAuditLog({

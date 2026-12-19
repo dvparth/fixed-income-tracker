@@ -238,7 +238,7 @@ export const registerBackupRoutes = (app, dependencies) => {
           },
           {
             session,
-            new: true,
+            returnDocument: 'after',
             upsert: true,
             setDefaultsOnInsert: true,
           },

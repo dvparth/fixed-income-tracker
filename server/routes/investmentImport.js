@@ -124,7 +124,7 @@ export const registerInvestmentImportRoutes = (app, dependencies) => {
               ownerUserId: request.portfolioContext.ownerUserId,
               ...nextMasterData,
             },
-            { new: true, upsert: true, setDefaultsOnInsert: true, session },
+            { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true, session },
           ).lean()
 
           const investmentDocuments = validation.validRows.map((row, index) => ({
