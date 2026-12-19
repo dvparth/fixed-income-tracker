@@ -73,6 +73,7 @@ const RegimeResult = ({ title, result, actualTds, advanceTax }) => {
 export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }) {
   const [age, setAge] = useState('')
   const [residentialStatus, setResidentialStatus] = useState('resident')
+  const [accountingBasis, setAccountingBasis] = useState('accrual')
   const [regime, setRegime] = useState('both')
   const [income, setIncome] = useState({
     salary: '',
@@ -160,6 +161,7 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
     const requestBody = {
       age: Number(age),
       residentialStatus,
+      accountingBasis,
       regime,
       income: {
         salary: amount(income.salary),
@@ -239,7 +241,12 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
       if (!response.ok) {
         setError(payload)
         if (payload.interestSummary) {
-          setResult({ interestSummary: payload.interestSummary, provider: { name: payload.provider || 'Free tax API' } })
+          setResult({
+            interestSummary: payload.interestSummary,
+            provider: { name: payload.provider || 'Free tax API' },
+            accountingBasis: payload.accountingBasis || accountingBasis,
+            taxableInterestUsed: payload.taxableInterestUsed,
+          })
         }
         return
       }
@@ -276,6 +283,14 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
               <option value="resident">Resident individual</option>
               <option value="non-resident">Non-resident / NRI</option>
             </select>
+          </label>
+          <label className="field tax-api-field">
+            <span>Interest recognition basis</span>
+            <select value={accountingBasis} onChange={(event) => setAccountingBasis(event.target.value)}>
+              <option value="accrual">Accrual basis</option>
+              <option value="cash">Cash / receipt basis</option>
+            </select>
+            <small>Choose the method regularly followed for income from other sources.</small>
           </label>
           <label className="field tax-api-field">
             <span>Tax regime</span>
@@ -381,9 +396,14 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
           <div className="section-head">
             <div>
               <h4>Portfolio interest included</h4>
-              <p>FY-accrued interest from all non-archived investments, including closed investments and deposits maturing after this FY.</p>
+              <p>{result.accountingBasis === 'cash' ? 'Interest actually paid / received in the selected FY.' : 'Interest accrued in the selected FY, including cumulative deposits maturing later.'} Closed investments are included where relevant.
             </div>
-            <strong>{currency(result.interestSummary.totalEstimatedTaxableInterest)}</strong>
+            <strong>{currency(
+              result.taxableInterestUsed ??
+              (result.accountingBasis === 'cash'
+                ? result.interestSummary.totalEstimatedInterestPaid
+                : result.interestSummary.totalEstimatedInterestAccrued),
+            )}</strong>
           </div>
           <div className="tax-api-summary-meta">
             <span>{result.interestSummary.investmentCount || result.interestSummary.investmentBreakdown?.length || 0} investments included</span>
