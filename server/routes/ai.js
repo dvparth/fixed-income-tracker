@@ -302,7 +302,7 @@ export const registerAiRoutes = (app, dependencies) => {
               '',
               '## Risks and verification',
               '- Do not rely on AI-generated rates or product names. Verify published terms, eligibility, liquidity, and source dates with the issuer before acting.',
-            ].join('\\n'),
+            ].join('\n'),
             provider: 'YieldFlow verified market-data gate',
             model: 'Deterministic no-data response',
             generatedAt: new Date().toISOString(),
