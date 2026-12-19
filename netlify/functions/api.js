@@ -1,7 +1,7 @@
 // Netlify runs this function instead of starting a long-lived Express listener.
 process.env.SERVER_DISABLE_START = 'true'
 
-const [{ default: app }, { default: serverless }, { default: mongoose }, { connectDatabase }] =
+const [{ default: app, connectDatabase }, { default: serverless }, { default: mongoose }] =
   await Promise.all([
     import('../../server/index.js'),
     import('serverless-http'),
