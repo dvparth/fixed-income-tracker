@@ -426,5 +426,6 @@ export {
   validateAndNormalizeImportRows,
   resolveCashSourceEvent,
   validatePortfolioCashIntegrity,
+  connectDatabase,
 }
 export default app
