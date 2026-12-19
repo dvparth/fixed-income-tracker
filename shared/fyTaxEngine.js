@@ -154,7 +154,7 @@ const getFinancialYearLabelFromDate = (date) => {
 }
 
 const isScssInvestment = (investment = {}) => {
-  const type = normalizeText(investment.investmentType || investment.instrumentType)
+  const type = [investment.investmentType, investment.instrumentType].map(normalizeText).join(' ')
   return /\bscss\b/.test(type) || /senior citizens? savings scheme/.test(type)
 }
 
@@ -172,7 +172,6 @@ const buildScssTimeline = (investment, selectedFinancialYear, valueDate, maturit
   let selectedAccrued = 0
   let selectedPaid = 0
   let totalInterest = 0
-  const quarterDiagnostics = []
   const startQuarterMonth = Math.floor(valueDate.getMonth() / 3) * 3
   let quarterStart = new Date(valueDate.getFullYear(), startQuarterMonth, 1)
 
@@ -188,25 +187,10 @@ const buildScssTimeline = (investment, selectedFinancialYear, valueDate, maturit
     const proratedInterest = (daysInPeriod * quarterInterest) / daysInQuarter
     const periodInterest = roundAmount(proratedInterest)
     const accrualDate = periodEnd
-    const isMaturityQuarter = periodEnd.getTime() === maturityDate.getTime() && maturityDate.getTime() < quarterEnd.getTime()
+    const isMaturityQuarter = periodEnd.getTime() === maturityDate.getTime()
     const paymentDate = isMaturityQuarter ? maturityDate : getFirstWeekdayAfter(quarterEnd)
     const accrualFY = getFinancialYearLabelFromDate(accrualDate)
     const paymentFY = getFinancialYearLabelFromDate(paymentDate)
-    quarterDiagnostics.push({
-      quarterStart: toYmd(quarterStart),
-      quarterEnd: toYmd(quarterEnd),
-      accrualStart: toYmd(periodStart),
-      accrualEnd: toYmd(periodEnd),
-      daysAccrued: daysInPeriod,
-      daysInQuarter,
-      fullQuarterInterest: Math.round(quarterInterest * 100) / 100,
-      proratedInterest: Math.round(proratedInterest * 100) / 100,
-      roundedQuarterInterest: periodInterest,
-      accrualFinancialYear: accrualFY,
-      paymentDate: toYmd(paymentDate),
-      paymentFinancialYear: paymentFY,
-    })
-
     addToFinancialYearMap(financialYearMap, accrualFY, 'interestAccrued', periodInterest)
     addToFinancialYearMap(financialYearMap, paymentFY, 'interestPaid', periodInterest)
     totalInterest += periodInterest
@@ -232,17 +216,6 @@ const buildScssTimeline = (investment, selectedFinancialYear, valueDate, maturit
     maturityDate,
     principal,
     annualRate,
-    calculationDiagnostic: {
-      method: 'SCSS calendar-quarter simple interest',
-      detectedAsScss: true,
-      sourceInstrumentType: String(investment.investmentType || investment.instrumentType || ''),
-      principal,
-      annualRatePercent: Math.round(annualRate * 10000) / 100,
-      valueDate: toYmd(valueDate),
-      maturityDate: toYmd(maturityDate),
-      rounding: 'Each quarter rounded to nearest rupee',
-      quarterBreakdown: quarterDiagnostics,
-    },
     accrualByFinancialYear,
     totalInterest: roundAmount(totalInterest),
     selectedFinancialYearInterest: hasSelectedFinancialYear ? roundAmount(selectedAccrued) : 0,
@@ -387,12 +360,15 @@ const buildBoundarySet = (valueDate, maturityDate, periodMonths) => {
     return boundaries
   }
 
-  let cursor = addMonths(valueDate, periodMonths)
-  // Accrue from the value date up to, but not including, the maturity date.
-  // This matches the bank benchmark convention: the maturity date is the payout date, not an accrual day.
+  // Anchor each boundary to the original value date. Repeatedly adding months
+  // to a clamped date (for example, Jan 31 -> Feb 28 -> Mar 28) drifts the schedule.
+  let periodIndex = 1
+  let cursor = addMonths(valueDate, periodMonths * periodIndex)
+  // The maturity date is a payout date, not an accrual day.
   while (cursor.getTime() < maturityDate.getTime()) {
     boundaries.add(toYmd(cursor))
-    cursor = addMonths(cursor, periodMonths)
+    periodIndex += 1
+    cursor = addMonths(valueDate, periodMonths * periodIndex)
   }
 
   return boundaries
@@ -463,7 +439,7 @@ const buildDailyAccrualTimeline = (investment, selectedFinancialYear = null) => 
   let selectedFinancialYearInterestAccrued = 0
   let selectedFinancialYearInterestPaid = 0
 
-  while (cursor.getTime() <= maturityDate.getTime()) {
+  while (cursor.getTime() < maturityDate.getTime()) {
     const dayKey = toYmd(cursor)
     const interestBasePrincipal = normalizedConfig.compoundingEnabled
       ? currentPrincipal
@@ -729,7 +705,6 @@ export const estimateInvestmentTaxView = (investment, selectedFY, ownerTaxProfil
     accountNumber: String(investment.accountNumber || '').trim(),
     status: String(investment.status || '').trim() || 'Open',
     financialYearBreakdown: timeline.accrualByFinancialYear,
-    calculationDiagnostic: timeline.calculationDiagnostic || null,
   }
 }
 
