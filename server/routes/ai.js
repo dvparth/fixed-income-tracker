@@ -43,7 +43,8 @@ export const buildResearchPortfolioSummary = (deposits, asOf = new Date()) => {
   const instrumentTotals = new Map()
   const maturityTotals = new Map()
   const normalizedAsOf = toValidDate(asOf) || new Date()
-  const asOfDay = Date.UTC(normalizedAsOf.getUTCFullYear(), normalizedAsOf.getUTCMonth(), normalizedAsOf.getUTCDate())
+  const asOfDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(normalizedAsOf)
+  const asOfDay = Date.parse(`${asOfDate}T00:00:00.000Z`)
   const normalizedHoldings = deposits.map((deposit) => {
     const principalAmount = Math.max(0, toFiniteNumber(deposit.principalAmount))
     const annualInterestRatePercent = toFiniteNumber(deposit.interestRate)
@@ -118,7 +119,7 @@ export const buildResearchPortfolioSummary = (deposits, asOf = new Date()) => {
 
   const closedHoldings = normalizedHoldings.filter((item) => item.isClosed)
   const pastMaturityHoldings = normalizedHoldings.filter((item) => item.isPastMaturity)
-  const activeHoldings = normalizedHoldings.filter((item) => !item.isClosed && !item.isPastMaturity)
+  const activeHoldings = normalizedHoldings.filter((item) => !item.isClosed)
   const topHoldings = [...normalizedHoldings]
     .sort((a, b) => b.principalAmount - a.principalAmount)
     .slice(0, MAX_TOP_HOLDINGS)
@@ -128,7 +129,7 @@ export const buildResearchPortfolioSummary = (deposits, asOf = new Date()) => {
     }))
 
   return {
-    asOfDate: normalizedAsOf.toISOString().slice(0, 10),
+    asOfDate,
     currency: 'INR',
     recordsAnalyzed: normalizedHoldings.length,
     totalPrincipalAmount: roundCurrency(totalPrincipalAmount),
