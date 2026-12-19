@@ -275,7 +275,11 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
               : 'Select an owner to prepare a financial-year tax calculation.'}
           </p>
         </div>
-        {result?.provider?.verified ? <span className="pill open">Verified API rules</span> : null}
+        {result?.provider?.verified
+          ? <span className="pill open">Verified API rules</span>
+          : result?.provider && result?.calculation
+            ? <span className="pill">Provisional API rules</span>
+            : null}
       </div>
 
       <form onSubmit={calculate} className="tax-api-form">
@@ -419,7 +423,14 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
       ) : null}
 
       {taxResult ? (
-        <section className="tax-api-results">
+        <>
+          {!result.provider?.verified ? (
+            <div className="status-banner warning" role="status">
+              <strong>Provisional tax estimate — not verified</strong>
+              <p>The external API returned a calculation using rules it has not marked as verified for this FY. Review the result as an experimental estimate only; do not rely on it for filing, payment, or tax decisions.</p>
+            </div>
+          ) : null}
+          <section className="tax-api-results">
           <div className="section-head">
             <div>
               <h4>Tax calculation result</h4>
@@ -434,7 +445,8 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
           <p className="tax-api-disclaimer">
             This is an estimate based on the income and deductions entered. The free API does not accept rupee TDS/TCS or advance-tax credits, so displayed tax is before those credits. TDS percentages are not treated as tax already paid. Verify the result against Form 26AS / AIS and the applicable law before filing.
           </p>
-        </section>
+          </section>
+        </>
       ) : null}
     </section>
   )
