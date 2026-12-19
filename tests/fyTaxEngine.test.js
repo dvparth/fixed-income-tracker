@@ -31,7 +31,7 @@ test('Quarterly calculation + quarterly payout stays non-compounding', () => {
   assert.equal(normalized.calculationFrequency, 'SIMPLE')
 })
 
-test('Quarterly payout products use simple daily interest on original principal', () => {
+test('SCSS rounds each simple-interest calendar-quarter payment to the nearest rupee', () => {
   const principal = 1500000
   const annualRate = 0.0725
   const valueDate = '2025-04-01'
@@ -58,8 +58,7 @@ test('Quarterly payout products use simple daily interest on original principal'
     },
   )
 
-  const daysInFy = 365
-  const expectedSimpleInterest = Math.round(principal * annualRate * daysInFy / 365)
+  const expectedSimpleInterest = Math.round((principal * annualRate) / 4) * 4
 
   assert.equal(breakdown.payoutFrequency, 'QUARTERLY')
   assert.equal(breakdown.calculationFrequency, 'SIMPLE')
