@@ -50,6 +50,20 @@ Cash integrity is validated by the application before writes. It is not a databa
 
    Vite serves the app at `http://localhost:5173` and proxies `/api` to `http://localhost:4000` using `VITE_API_PROXY_TARGET`. The API connects to MongoDB at startup. See [getting started, configuration, and operations](docs/COMPLETE_APPLICATION_DOCUMENTATION.md#3-developer-setup-and-configuration).
 
+
+## AI investment research (optional)
+
+The dashboard includes an AI-assisted educational portfolio review when the API server is configured with both server-only variables:
+
+- `SERVER_AI_PLATFORM_URL`: base URL of the deployed AI Execution Platform (the route appends `/health` and `/v1/execute`).
+- `SERVER_AI_PLATFORM_API_KEY`: YieldFlow consumer key accepted by that platform.
+
+Keep the API key only in the backend deployment's secret environment; never use a `VITE_*` variable or commit credentials. The browser silently requests the same-origin `/api/ai/health` endpoint at startup. That endpoint checks the AI service with a short timeout and does not delay app loading.
+
+AI research requires a signed-in user and uses the selected accessible portfolio. The backend allowlists a limited set of investment attributes and excludes account numbers, holder names, branch details, notes, record IDs, and funding links. Requests are rate limited and are not saved by YieldFlow.
+
+**Market-data limitation:** the currently documented AI Execution Platform uses Groq and does not provide web search or a live market-data feed. YieldFlow therefore asks the model not to invent current rates or market news and clearly labels that live market trends could not be verified. To provide sourced, up-to-date research, connect a trusted market/news data or search provider to the backend/AI platform before presenting current-trend claims.
+
 ## Common commands
 
 | Command | Purpose |
