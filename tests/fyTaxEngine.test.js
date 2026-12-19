@@ -337,3 +337,48 @@ test('Yearly compounding distributes FY accruals across a 5-year at-maturity dep
     )
   })
 })
+
+
+test('Closed investments contribute only the interest attributable to the selected FY', () => {
+  const breakdown = estimateInvestmentTaxView(
+    {
+      id: 'closed-fd-1',
+      principal: 100000,
+      annualRate: 0.07,
+      valueDate: '2025-04-01',
+      maturityDate: '2026-01-01',
+      closureDate: '2026-01-01',
+      maturityBeforeTax: 110000,
+      status: 'Closed',
+      interestCalculationFrequency: 'Quarterly',
+      interestPayoutFrequency: 'At maturity',
+      tdsPercent: 10,
+    },
+    parseFinancialYearLabel('2025-26'),
+  )
+
+  assert.equal(breakdown.status, 'Closed')
+  assert.equal(breakdown.estimatedTaxableInterest, 10000)
+  assert.equal(breakdown.estimatedTds, 0, 'A TDS percentage must not be treated as rupee TDS paid')
+  assert.equal(breakdown.estimatedAdditionalTaxLiability, 0, 'Tax liability is calculated by the tax API, not an assumed slab')
+})
+
+test('Investments maturing in the next FY contribute selected-FY accrual up to 31 March', () => {
+  const breakdown = estimateInvestmentTaxView(
+    {
+      id: 'next-fy-maturity',
+      principal: 200000,
+      annualRate: 0.0725,
+      valueDate: '2025-10-01',
+      maturityDate: '2026-07-01',
+      interestCalculationFrequency: 'Quarterly',
+      interestPayoutFrequency: 'At maturity',
+      status: 'Open',
+    },
+    parseFinancialYearLabel('2025-26'),
+  )
+
+  assert.ok(breakdown.estimatedTaxableInterest > 0)
+  assert.ok(breakdown.estimatedTaxableInterest < 200000 * 0.0725)
+  assert.equal(breakdown.maturityDate, '2026-07-01')
+})
