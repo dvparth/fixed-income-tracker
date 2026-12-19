@@ -53,8 +53,8 @@ export const isClosedResearchInvestment = (deposit) => {
 
 export const applyResearchScope = (deposits, question = '') => {
   const q = String(question || '').toLowerCase()
-  const excludesClosed = /\b(exclude|excluding|without|omit|leave out|do not include|don't include|dont include|not include|only active|active only|open only)\\b/.test(q)
-    && /\b(closed|matured|redeemed|withdrawn|terminated|inactive)\\b/.test(q)
+  const excludesClosed = /\b(exclude|excluding|without|omit|leave out|do not include|don't include|dont include|not include|only active|active only|open only)\b/.test(q)
+    && /\b(closed|matured|redeemed|withdrawn|terminated|inactive)\b/.test(q)
   return excludesClosed ? deposits.filter((deposit) => !isClosedResearchInvestment(deposit)) : deposits
 }
 
