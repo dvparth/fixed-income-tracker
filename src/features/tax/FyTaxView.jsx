@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { formatInterestRate } from '../deposits/depositModel.js'
+import IncomeTaxCalculator from './IncomeTaxCalculator.jsx'
 
 const getCalculationFrequencyFromAppliedRule = (appliedRule) => {
   const normalizedRule = String(appliedRule || '').trim().toUpperCase()
@@ -377,6 +378,19 @@ export default function FyTaxView({
           </div>
         </section>
       ) : null}
+
+      {selectedOwnerName ? (
+        <IncomeTaxCalculator
+          key={`${selectedOwnerName}::${selectedFinancialYear}`}
+          ownerName={selectedOwnerName}
+          selectedFinancialYear={selectedFinancialYear}
+        />
+      ) : (
+        <section className="tax-api-panel">
+          <h3>Income-tax calculation</h3>
+          <p>Select an owner in the owner breakdown to calculate their tax for the selected financial year.</p>
+        </section>
+      )}
 
       {visibleOwnerSummaries.length > 0 ? (
         <div className="tax-layout-stack">

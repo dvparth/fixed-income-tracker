@@ -582,12 +582,10 @@ export const estimateInvestmentTaxView = (investment, selectedFY, ownerTaxProfil
   }
 
   const estimatedTotalInterest = timeline.selectedFinancialYearInterest
-  const estimatedTds = Math.max(roundAmount(estimatedTotalInterest * 0.1), 0)
-  const ownerTaxSlabDecimal = parsePercentToDecimal(profile.ownerTaxSlab)
-  const estimatedAdditionalTaxLiability = Math.max(
-    roundAmount(estimatedTotalInterest * ownerTaxSlabDecimal - estimatedTds),
-    0,
-  )
+  // TDS is not derivable from the investment's TDS percentage. Only actual
+  // rupee TDS certificates / statements can be counted as tax credits.
+  const estimatedTds = 0
+  const estimatedAdditionalTaxLiability = 0
 
   return {
     ownerId: profile.ownerId,
