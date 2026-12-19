@@ -67,7 +67,7 @@ Read-shared portfolio access does not imply consent to send portfolio context to
 - Corporate bonds restricted to records with a named rating agency and qualifying long-term ratings from AAA to AA- or short-term A1+, while clearly explaining that ratings are opinions and do not eliminate default or liquidity risk.
 - A controlled, admin-reviewed data-entry or upload workflow with provenance, version history, and explicit verification status.
 - Comparisons associated with upcoming maturities and user-selected investment horizons.
-- A comparison view that distinguishes published rates, coupons, discount yields and yields to maturity rather than treating them as equivalent.
+- A comparison view that distinguishes published offers from observed trades/reference yields, and published rates, coupons, discount yields and yields to maturity rather than treating them as equivalent.
 - Optional AI explanations based only on fresh, verified records selected by deterministic application logic.
 - Administrative review, correction, superseding, withdrawal and deactivation of market records.
 
