@@ -47,12 +47,13 @@ test('builds a compact maturity and concentration summary without raw/private fi
 
 test('bounds maturity buckets, instrument categories, and representative holdings', () => {
   const deposits = Array.from({ length: 30 }, (_, index) => {
-    const month = String(index + 1).padStart(2, '0')
+    const year = 2028 + Math.floor(index / 12)
+    const month = String((index % 12) + 1).padStart(2, '0')
     return {
       instrumentType: `Instrument-${index}`,
       principalAmount: 1000 + index,
       interestRate: 6 + index / 10,
-      maturityDate: `2028-${month}-15`,
+      maturityDate: `${year}-${month}-15`,
     }
   })
 
