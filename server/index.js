@@ -223,8 +223,6 @@ const coreServices = createCoreServices({
   sessionSecret,
   generateInterestEvents,
   z,
-  rateLimit,
-  ipKeyGenerator,
 })
 const {
   connectDatabase,
