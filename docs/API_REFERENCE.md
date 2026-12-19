@@ -23,6 +23,25 @@ This reference reflects the route handlers and Zod schemas in `server/routes/` a
 | `GET /api/demo/portfolio` | Public when demo is enabled; demo rate limit applies. | `{ portfolio, deposits, masterData, salarySavings }`. | `404` when demo is disabled. Read-only snapshot. |
 | `GET /api/demo/tax-estimation?fy=YYYY-YY` | Public when demo is enabled; optional non-empty `fy` of at most 12 characters; demo rate limit applies. | Tax estimate `{ fy, ownerWiseSummary, consolidatedPortfolioSummary }`. | Disabled demo returns `404`. The FY parser is not a strict label validator; see [known limitations](./COMPLETE_APPLICATION_DOCUMENTATION.md#12-known-implementation-limitations-to-retain-visibly). |
 
+## Market opportunities
+
+| Method and route | Access, parameters, and validation | Success | Errors and side effects |
+| --- | --- | --- | --- |
+| `GET /api/market-opportunities?category=...` | Signed-in session; optional category is one of `government_security`, `bank_fd`, or `corporate_bond`. | Returns `{ asOf, status, currentCount, excludedCount, freshnessDaysByCategory, opportunities }`. Only active, verified, HTTPS-sourced records within category freshness windows and effective/expiry dates are returned. | Stale, pending, rejected, superseded, withdrawn, invalid-date, and non-HTTPS records are excluded. Read-only. |
+| `GET /api/admin/market-opportunities` | Signed-in admin only. | `{ records }`, up to 500 records including review and version state. | Read-only admin catalogue view. |
+| `POST /api/admin/market-opportunities` | Signed-in admin only. Strict JSON body with `productKey`, `category`, `availabilityType` (`offer`, `market_observation`, or `reference_yield`), `issuer`, `productName`, `rateType`, `annualRatePercent`, `sourceName`, HTTPS `sourceUrl`, and `effectiveDate`; optional terms, eligibility, risks, dates, rating, and `verificationStatus`. | `201 { record }`. Creates a versioned record. Verification defaults to `pending`; a verified record requires `verifiedAt`. Corporate bonds require a named rating agency and long-term AAA–AA- or short-term A1+ rating. | Optional `supersedesRecordId` must identify an active record with the same product key; the old version is marked superseded after the new record is created. Writes an admin audit record. No source is automatically fetched or validated beyond the supplied HTTPS URL and required fields; the admin is responsible for checking the source and terms. |
+
+Market record freshness defaults are 2 days for government securities, 14 days for bank FD rate cards, and 2 days for corporate bonds. These are application freshness gates, not guarantees that an issuer's offer remains available. Corporate ratings are opinions, not guarantees against default or liquidity loss. See [market opportunity scope](./AI_MARKET_OPPORTUNITY_RADAR_SCOPE.md).
+
+## AI research
+
+| Method and route | Access, parameters, and validation | Success | Errors and side effects |
+| --- | --- | --- | --- |
+| `GET /api/ai/health` | Public; no parameters. Proxies the configured AI platform's public `/health` endpoint with a short timeout. | `{ available, service }`. | Returns `503 { available: false }` when unconfigured, unreachable, or unhealthy. Used as a non-blocking startup warm-up. |
+| `POST /api/ai/investment-research?ownerUserId=...` | Portfolio owner only; read-shared and admin-selected other-owner portfolios are blocked until explicit owner consent exists. Strict JSON body: optional `question` string, max 500 characters. Eight requests per user/IP per 15 minutes. | `{ reply, provider, model, generatedAt, marketDataStatus, marketDataAsOf, marketOpportunities, marketOpportunityExcludedCount }`. | For AI explanations, requires `SERVER_AI_PLATFORM_URL` and `SERVER_AI_PLATFORM_API_KEY`; market research itself can return a deterministic no-data response without the AI service when no current verified records exist. Reads at most 150 holdings when present, sends allowlisted portfolio facts and only fresh, verified market records; excludes account numbers, holder names, branch, notes, record IDs and funding links. No YieldFlow persistence. Returns 403 for non-owner access, 429 when rate limited, and 502/504 for provider failures/timeouts. Existing holdings are optional. Market records remain independently available through the GET route if AI fails. |
+
+AI platform credentials must remain server-side. The current Groq-backed execution service has no web search or live market-data feed; responses must disclose that current rates and trends could not be verified rather than presenting invented current facts. See [AI investment research configuration](../README.md#ai-investment-research-optional).
+
 ## Authentication
 
 | Method and route | Request | Success | Errors and side effects |

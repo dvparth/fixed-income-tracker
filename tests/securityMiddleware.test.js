@@ -34,6 +34,20 @@ test('public health response exposes only minimal service status', async () => {
   assert.equal(response.body.environment, undefined)
 })
 
+
+test('AI health endpoint is public and reports an unconfigured service safely', async () => {
+  const response = await request(app).get('/api/ai/health').expect(503)
+  assert.deepEqual(response.body, { available: false })
+})
+
+test('AI portfolio research requires an authenticated session', async () => {
+  await request(app)
+    .post('/api/ai/investment-research')
+    .set('Origin', allowedOrigin)
+    .send({})
+    .expect(401)
+})
+
 test('detailed health is hidden without admin session or detail token', async () => {
   await request(app).get('/api/health/details').expect(404)
 })

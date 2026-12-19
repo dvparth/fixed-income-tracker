@@ -50,6 +50,22 @@ Cash integrity is validated by the application before writes. It is not a databa
 
    Vite serves the app at `http://localhost:5173` and proxies `/api` to `http://localhost:4000` using `VITE_API_PROXY_TARGET`. The API connects to MongoDB at startup. See [getting started, configuration, and operations](docs/COMPLETE_APPLICATION_DOCUMENTATION.md#3-developer-setup-and-configuration).
 
+
+## AI investment research (optional)
+
+The dashboard includes an AI-assisted educational portfolio review when the API server is configured with both server-only variables:
+
+- `SERVER_AI_PLATFORM_URL`: base URL of the deployed AI Execution Platform (the route appends `/health` and `/v1/execute`).
+- `SERVER_AI_PLATFORM_API_KEY`: YieldFlow consumer key accepted by that platform.
+
+Keep the API key only in the backend deployment's secret environment; never use a `VITE_*` variable or commit credentials. The browser silently requests the same-origin `/api/ai/health` endpoint at startup. That endpoint checks the AI service with a short timeout and does not delay app loading.
+
+AI research is available to the portfolio owner only; read-shared guests and admin-selected other-owner portfolios are blocked until explicit owner consent is implemented. The backend allowlists a limited set of investment attributes and excludes account numbers, holder names, branch details, notes, record IDs, and funding links. Requests are rate limited and are not saved by YieldFlow.
+
+The opportunity universe is initially limited to government securities, bank fixed deposits, and corporate bonds with qualifying ratings (long-term AAA to AA- or short-term A1+ from a named agency). Market records live in the versioned `marketOpportunities` collection. Admins can review/add records through `POST /api/admin/market-opportunities`; only active, verified records with HTTPS provenance and current effective/freshness dates are returned by `GET /api/market-opportunities`. A new record can supersede an older version with the same product key. Category freshness defaults are 2 days for government securities, 14 days for bank FD rate cards, and 2 days for corporate bonds.
+
+**Important market-data limitation:** this is currently a controlled, admin-reviewed catalogue, not an automatic live-market feed. YieldFlow does not scrape bank, RBI, exchange or rating-agency websites, and the Groq-backed AI Execution Platform does not provide web search. Until approved records are entered or a separately reviewed data connector is implemented, the UI will correctly report that no current verified opportunities are available. AI can explain supplied records but cannot create market rates, ratings, product terms or availability. See [market opportunity research scope](docs/AI_MARKET_OPPORTUNITY_RADAR_SCOPE.md).
+
 ## Common commands
 
 | Command | Purpose |

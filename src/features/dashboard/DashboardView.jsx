@@ -1,6 +1,9 @@
 import FyTaxView from '../tax/FyTaxView.jsx'
+import AiResearchPanel from './AiResearchPanel.jsx'
 
 export default function DashboardView({
+  aiResearchOwnerUserId,
+  canRunAiResearch,
   dashboardPreviewLimit,
   dashboardUpcomingCashWindowDays,
   dashboardTaxHighlights,
@@ -55,6 +58,7 @@ export default function DashboardView({
   return (
     <section className="dashboard-layout view-stage">
       <div className="stack">
+        {canRunAiResearch ? <AiResearchPanel ownerUserId={aiResearchOwnerUserId} holderName={selectedDashboardOwner} /> : null}
         <article className="panel">
           <div className="section-head">
             <div>
