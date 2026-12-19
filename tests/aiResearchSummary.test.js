@@ -175,6 +175,6 @@ test('does not apply closed-investment exclusion unless requested', () => {
 test('contains model output to a strict maximum word count', () => {
   const reply = Array.from({ length: 400 }, (_, index) => `word${index}`).join(' ')
   const contained = containResearchReply(reply, 350)
-  assert.equal(contained.split(/\\s+/).length, 351) // 350 words plus truncation marker
+  assert.equal(contained.split(/\s+/).length, 351) // 350 words plus truncation marker
   assert.ok(contained.endsWith('…'))
 })
