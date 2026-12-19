@@ -289,6 +289,31 @@ export const registerAiRoutes = (app, dependencies) => {
           : []
         const marketOpportunitySet = buildCurrentMarketOpportunitySet(marketRecords)
         const isTaxQuestion = /\b(tax|taxable|taxation|income tax|tax liability|tds|advance tax)\b/i.test(question)
+        if (!isTaxQuestion && marketOpportunitySet.opportunities.length === 0) {
+          response.json({
+            reply: [
+              '## Market snapshot',
+              '- YieldFlow currently has no fresh, verified market opportunity records to compare. The market catalogue is not an automatic live feed.',
+              '',
+              '## Opportunities to investigate',
+              '- No current product can be responsibly ranked until verified government-security, bank-FD, or qualifying corporate-bond records are available.',
+              '',
+              '## Fit with your portfolio',
+              '- Your portfolio maturity ladder is available for review, but there are no verified market offers against which to compare reinvestment options.',
+              '',
+              '## Risks and verification',
+              '- Do not rely on AI-generated rates or product names. Verify published terms, eligibility, liquidity, and source dates with the issuer before acting.',
+            ].join('\\n'),
+            provider: 'YieldFlow verified market-data gate',
+            model: 'Deterministic no-data response',
+            generatedAt: new Date().toISOString(),
+            marketDataStatus: marketOpportunitySet.status,
+            marketDataAsOf: marketOpportunitySet.asOf,
+            marketOpportunities: [],
+            marketOpportunityExcludedCount: marketOpportunitySet.excludedCount,
+          })
+          return
+        }
         const systemPrompt = [
           'You are YieldFlow’s senior Indian fixed-income MARKET ANALYST with strong Indian personal-tax domain knowledge. Be precise, neutral, evidence-led, and explicit about calculation assumptions.',
           'HARD SCOPE RULE: the investor question defines the requested analysis scope. Every explicit inclusion or exclusion is mandatory. Never mention, summarize, count, estimate, or infer excluded investments. The supplied portfolio summary has already been filtered for recognized exclusions; treat it as the complete permitted dataset.',
