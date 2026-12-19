@@ -81,6 +81,9 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
     businessIncome: '',
     dividendIncome: '',
     familyPension: '',
+    employerNps: '',
+    basicSalary: '',
+    professionalTax: '',
     houseSelfOccupiedInterest: '',
     houseLetOutAnnualRent: '',
     houseLetOutMunicipalTaxes: '',
@@ -94,6 +97,8 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
     sec80C: '',
     sec80CCD1B: '',
     sec80D: '',
+    sec80DParents: '',
+    sec80DParentsSenior: false,
     sec80E: '',
     sec80DD: '',
     sec80U: '',
@@ -163,6 +168,9 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
         businessIncome: amount(income.businessIncome),
         dividendIncome: amount(income.dividendIncome),
         familyPension: amount(income.familyPension),
+        employerNps: amount(income.employerNps),
+        basicSalary: amount(income.basicSalary),
+        professionalTax: amount(income.professionalTax),
         ...(income.houseSelfOccupiedInterest !== '' || income.houseLetOutAnnualRent !== ''
           ? {
               houseProperty: {
@@ -196,7 +204,11 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
             .filter(([key]) => key !== 'sec80D')
             .map(([key, value]) => [key, amount(value)]),
         ),
-        sec80D: { self: amount(deductions.sec80D) },
+        sec80D: {
+          self: amount(deductions.sec80D),
+          parents: amount(deductions.sec80DParents),
+          parentsSenior: deductions.sec80DParentsSenior,
+        },
       },
       ...(hasHraInputs
         ? {
@@ -285,6 +297,9 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
             <NumericField label="Business / professional income" value={income.businessIncome} onChange={(value) => updateIncome('businessIncome', value)} />
             <NumericField label="Dividend income" value={income.dividendIncome} onChange={(value) => updateIncome('dividendIncome', value)} />
             <NumericField label="Family pension" value={income.familyPension} onChange={(value) => updateIncome('familyPension', value)} />
+            <NumericField label="Employer NPS contribution" value={income.employerNps} onChange={(value) => updateIncome('employerNps', value)} />
+            <NumericField label="Basic salary plus DA" value={income.basicSalary} onChange={(value) => updateIncome('basicSalary', value)} />
+            <NumericField label="Professional tax paid" value={income.professionalTax} onChange={(value) => updateIncome('professionalTax', value)} />
           </div>
         </details>
 
@@ -307,7 +322,15 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
           <div className="tax-api-form-grid">
             <NumericField label="Section 80C" value={deductions.sec80C} onChange={(value) => updateDeduction('sec80C', value)} />
             <NumericField label="Section 80CCD(1B)" value={deductions.sec80CCD1B} onChange={(value) => updateDeduction('sec80CCD1B', value)} />
-            <NumericField label="Section 80D — self" value={deductions.sec80D} onChange={(value) => updateDeduction('sec80D', value)} />
+            <NumericField label="Section 80D — self / family" value={deductions.sec80D} onChange={(value) => updateDeduction('sec80D', value)} />
+            <NumericField label="Section 80D — parents" value={deductions.sec80DParents} onChange={(value) => updateDeduction('sec80DParents', value)} />
+            <label className="field tax-api-field">
+              <span>Parents are senior citizens</span>
+              <select value={deductions.sec80DParentsSenior ? 'yes' : 'no'} onChange={(event) => updateDeduction('sec80DParentsSenior', event.target.value === 'yes')}>
+                <option value="no">No</option>
+                <option value="yes">Yes</option>
+              </select>
+            </label>
             <NumericField label="Section 80E" value={deductions.sec80E} onChange={(value) => updateDeduction('sec80E', value)} />
             <NumericField label="Section 80DD" value={deductions.sec80DD} onChange={(value) => updateDeduction('sec80DD', value)} />
             <NumericField label="Section 80U" value={deductions.sec80U} onChange={(value) => updateDeduction('sec80U', value)} />
@@ -315,12 +338,12 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
           </div>
           <small>Enter only deductions actually eligible and supported by records. The API applies its statutory caps.</small>
           <div className="tax-api-form-grid">
-            <NumericField label="HRA — basic plus eligible DA" value={hra.basic} onChange={(value) => updateHra('basic', value)} />
+            <NumericField label="HRA — basic salary" value={hra.basic} onChange={(value) => updateHra('basic', value)} />
             <NumericField label="HRA received" value={hra.hraReceived} onChange={(value) => updateHra('hraReceived', value)} />
             <NumericField label="Rent paid" value={hra.rentPaid} onChange={(value) => updateHra('rentPaid', value)} />
             <NumericField label="DA (optional)" value={hra.da} onChange={(value) => updateHra('da', value)} />
             <label className="field tax-api-field">
-              <span>Metro city for HRA</span>
+              <span>HRA metro city (Delhi, Mumbai, Kolkata or Chennai)</span>
               <select value={hra.metro ? 'yes' : 'no'} onChange={(event) => updateHra('metro', event.target.value === 'yes')}>
                 <option value="no">Non-metro</option>
                 <option value="yes">Metro</option>
