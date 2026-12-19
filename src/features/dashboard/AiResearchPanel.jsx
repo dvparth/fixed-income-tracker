@@ -228,7 +228,7 @@ export default function AiResearchPanel({ ownerUserId, holderName = '' }) {
           <section className="ai-research-opportunities" aria-label="Verified market opportunities">
             <div className="ai-research-result-meta">
               <strong>Verified market opportunities</strong>
-              <span>{marketDataStatus === 'verified_records_available' ? `${marketOpportunities.length} current records` : 'No current verified records'}</span>
+              <span>{marketDataStatus === 'verified_records_available' ? `${marketOpportunities.length} current records` : marketDataStatus === 'market_data_unavailable' ? 'Market data unavailable' : 'No current verified records'}</span>
             </div>
             {marketOpportunities.length ? (
               <div className="ai-research-opportunity-list">
@@ -243,6 +243,8 @@ export default function AiResearchPanel({ ownerUserId, holderName = '' }) {
                     </div>
                     <p>{offer.rateType.replaceAll('_', ' ')}{offer.tenureMonths != null ? ` · ${offer.tenureMonths} months` : ''}{offer.maturityDate ? ` · Matures ${offer.maturityDate}` : ''}</p>
                     {offer.creditRating ? <p>Rating: {offer.creditRating} ({offer.ratingAgency}) — rating is not a guarantee against default or loss.</p> : null}
+                    {offer.category === 'bank_fd' ? <p>Verify current DICGC insurance eligibility and aggregate coverage for all deposits held at the same bank.</p> : null}
+                    {offer.category === 'government_security' ? <p>Government securities can fluctuate in market value before maturity; SDLs are state-government borrowings, not central-government securities.</p> : null}
                     {offer.payoutFrequency ? <p>Payout: {offer.payoutFrequency}</p> : null}
                     {offer.liquidityTerms ? <p>Liquidity: {offer.liquidityTerms}</p> : null}
                     {offer.eligibility ? <p>Eligibility: {offer.eligibility}</p> : null}
@@ -253,7 +255,7 @@ export default function AiResearchPanel({ ownerUserId, holderName = '' }) {
                 ))}
               </div>
             ) : (
-              <p>No fresh, verified market offers are currently available. YieldFlow will not substitute AI-generated rates or stale offers.</p>
+              <p>{marketDataStatus === 'market_data_unavailable' ? 'YieldFlow could not load the market catalogue. Try again later; no market rates have been inferred.' : 'No fresh, verified market offers are currently available. YieldFlow will not substitute AI-generated rates or stale offers.'}</p>
             )}
           </section>
           </section>
