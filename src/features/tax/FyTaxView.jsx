@@ -310,7 +310,7 @@ export default function FyTaxView({
       <article className="panel tax-panel">
         <div className="section-head">
           <div>
-            <h2>FY taxable interest</h2>
+            <h2>FY investment interest</h2>
             <p>Loading owner-wise taxable interest estimates for FY {selectedFinancialYear}.</p>
           </div>
           <button type="button" className="secondary-btn compact ghost-btn" onClick={onClose}>
@@ -330,7 +330,7 @@ export default function FyTaxView({
       <article className="panel tax-panel">
         <div className="section-head">
           <div>
-            <h2>FY taxable interest</h2>
+            <h2>FY investment interest</h2>
             <p>Tax-planning estimate for FY {selectedFinancialYear}.</p>
           </div>
           <button type="button" className="secondary-btn compact ghost-btn" onClick={onClose}>
@@ -348,9 +348,9 @@ export default function FyTaxView({
     <article className="panel tax-panel tax-panel-redesigned">
       <div className="section-head">
         <div>
-          <h2>FY taxable interest</h2>
+          <h2>FY investment interest</h2>
           <p>
-            Estimated taxable interest for FY {selectedFinancialYear}.
+            Estimated interest accrued during FY {selectedFinancialYear}.
           </p>
         </div>
         <button type="button" className="secondary-btn compact ghost-btn" onClick={onClose}>
@@ -362,7 +362,7 @@ export default function FyTaxView({
         <section className="tax-summary-hero">
           <div className="tax-summary-hero-main">
             <span className="eyebrow">FY {selectedFinancialYear}</span>
-            <p className="tax-summary-kicker">Total taxable interest</p>
+            <p className="tax-summary-kicker">Total FY accrued interest</p>
             <strong className="tax-summary-dominant">{formatCurrency(totalTaxableInterest)}</strong>
             <small>
               {visibleInvestmentCount} investments across {visibleOwnerSummaries.length} owner{visibleOwnerSummaries.length === 1 ? '' : 's'}
@@ -453,7 +453,7 @@ export default function FyTaxView({
             <div className="tax-owner-table-head">
               <span>Owner</span>
               <span>Investments</span>
-              <span>Taxable interest</span>
+              <span>FY accrued interest</span>
               <span>Share of taxable interest</span>
             </div>
             <div className="tax-owner-stack">
@@ -481,7 +481,7 @@ export default function FyTaxView({
                 </div>
                 <div className="tax-owner-summary-cell">
                   <strong>{formatCurrency(ownerSummary.totalEstimatedTaxableInterest)}</strong>
-                  <span>Taxable interest</span>
+                  <span>FY accrued interest</span>
                 </div>
                 <div className="tax-owner-summary-cell">
                   <strong>{formatContributionPercent(ownerSummary.totalEstimatedTaxableInterest, totalTaxableInterest)}</strong>
@@ -577,7 +577,7 @@ export default function FyTaxView({
                                         <div className="tax-breakdown-grid">
                                           <p><span>Principal</span><strong>{formatCurrency(investment.principal)}</strong></p>
                                           <p><span>Rate</span><strong>{formatInterestRate(investment.interestRate)}</strong></p>
-                                          <p><span>Taxable interest</span><strong>{formatCurrency(investment.estimatedTaxableInterest)}</strong></p>
+                                          <p><span>FY accrued interest</span><strong>{formatCurrency(investment.estimatedTaxableInterest)}</strong></p>
                                           <p><span>Calculation frequency</span><strong>{investment.calculationFrequency || getCalculationFrequencyFromAppliedRule(investment.appliedRule) || 'QUARTERLY'}</strong></p>
                                           <p><span>Interest payout</span><strong>{formatPayoutFrequencyLabel(investment.payoutFrequency || getPayoutFrequencyFromAppliedRule(investment.appliedRule))}</strong></p>
                                         </div>
@@ -701,7 +701,7 @@ export default function FyTaxView({
                                                 <div className="tax-breakdown-grid">
                                                   <p><span>Principal</span><strong>{formatCurrency(investment.principal)}</strong></p>
                                                   <p><span>Rate</span><strong>{formatInterestRate(investment.interestRate)}</strong></p>
-                                                  <p><span>Taxable interest</span><strong>{formatCurrency(investment.estimatedTaxableInterest)}</strong></p>
+                                                  <p><span>FY accrued interest</span><strong>{formatCurrency(investment.estimatedTaxableInterest)}</strong></p>
                                                   <p><span>Calculation frequency</span><strong>{investment.calculationFrequency || getCalculationFrequencyFromAppliedRule(investment.appliedRule) || 'QUARTERLY'}</strong></p>
                                                   <p><span>Interest payout</span><strong>{formatPayoutFrequencyLabel(investment.payoutFrequency || getPayoutFrequencyFromAppliedRule(investment.appliedRule))}</strong></p>
                                                 </div>
