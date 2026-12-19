@@ -131,9 +131,14 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
       income: Object.fromEntries(
         Object.entries(income).map(([key, value]) => [key, toAmount(value)]),
       ),
-      deductions: Object.fromEntries(
-        Object.entries(deductions).map(([key, value]) => [key, toAmount(value)]),
-      ),
+      deductions: {
+        ...Object.fromEntries(
+          Object.entries(deductions)
+            .filter(([key]) => key !== 'sec80D')
+            .map(([key, value]) => [key, toAmount(value)]),
+        ),
+        sec80D: { self: toAmount(deductions.sec80D) },
+      },
     }
 
     try {
