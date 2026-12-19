@@ -188,9 +188,9 @@ test('normalizes inline AI headings and list items into readable Markdown blocks
   const reply = '### FY 2026-27 tax estimate - **Conclusion:** Cannot calculate liability. ## What can be estimated - **Illustrative annualized interest potential:** ₹5,000 - *Assumption:* full-year rate. ## Next step - Obtain statements.'
   const normalized = normalizeResearchMarkdown(reply)
 
-  assert.match(normalized, /### FY 2026-27 tax estimate\n\n- \*\*Conclusion:/)
-  assert.match(normalized, /## What can be estimated\n\n- \*\*Illustrative annualized interest potential:/)
-  assert.match(normalized, /## Next step\n\n- Obtain statements\./)
+  assert.match(normalized, /### FY 2026-27 tax estimate\n- \*\*Conclusion:/)
+  assert.match(normalized, /## What can be estimated\n- \*\*Illustrative annualized interest potential:/)
+  assert.match(normalized, /## Next step\n- Obtain statements\./)
 })
 
 test('closed investments are separated from current portfolio exposure aggregates', () => {
