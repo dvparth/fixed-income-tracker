@@ -59,8 +59,8 @@ test('bounds maturity buckets, instrument categories, and representative holding
 
   const summary = buildResearchPortfolioSummary(deposits)
 
-  assert.equal(summary.maturityLadder.length, 19)
-  assert.equal(summary.maturityLadder.at(-1).month, 'Later maturities (combined)')
+  assert.equal(summary.upcomingMaturityLadder.length, 19)
+  assert.equal(summary.upcomingMaturityLadder.at(-1).month, 'Later upcoming maturities (combined)')
   assert.equal(summary.instrumentBreakdown.length, 13)
   assert.equal(summary.largestHoldings.length, 8)
   assert.equal(summary.upcomingMaturityLadder.reduce((sum, item) => sum + item.holdingCount, 0), 30)
@@ -77,7 +77,7 @@ test('handles invalid dates and non-numeric values safely', () => {
   assert.equal(summary.totalPrincipalAmount, 0)
   assert.equal(summary.weightedAverageAnnualInterestRatePercent, null)
   assert.equal(summary.holdingsWithoutMaturityDate, 1)
-  assert.deepEqual(summary.maturityLadder, [])
+  assert.deepEqual(summary.upcomingMaturityLadder, [])
 })
 
 
