@@ -14,7 +14,7 @@ YieldFlow records fixed-income investments, payout schedules, and maturity event
 
 The initial product question is:
 
-> Given an upcoming maturity, what comparable fixed-deposit offers are currently published, what conditions matter, and where can I verify them?
+> Given the user's existing fixed-income portfolio and upcoming maturities, which currently verified government securities, bank fixed deposits, and highly rated corporate bonds are worth investigating, what are their material trade-offs, and where can the user verify each fact?
 
 “Currently published” must always be qualified by the source, effective date, and verification time. An offer available today may not be available when an investment matures.
 
@@ -43,7 +43,6 @@ The initial product question is:
 - Automatic investment execution or bank account connectivity.
 - AI-generated market rates, product terms, rankings, or risk ratings.
 - Precise maturity-value calculations where the issuer's calculation method is not validated.
-- Corporate bond recommendations in the initial release.
 - Tax optimization using YieldFlow's simplified tax estimate.
 
 ### 6. Users and primary journey
@@ -63,21 +62,21 @@ Read-shared portfolio access does not imply consent to send portfolio context to
 
 #### In scope
 
-- A limited, approved set of bank fixed-deposit offers.
-- Rate records grouped by relevant tenure and customer eligibility conditions.
-- A controlled, reviewed data-entry or upload workflow with version history.
-- Comparisons associated with investments approaching maturity, initially within a configurable 90-day window.
-- A comparison view that distinguishes published rates from recorded investment rates.
-- Optional AI explanations based only on verified records selected by the application.
-- Administrative review, correction, superseding, and deactivation of market records.
+- Government securities: Treasury Bills, Government of India dated securities, and State Development Loans, with coupon and yield measures kept distinct.
+- Bank fixed deposits from a limited, approved set of scheduled commercial banks and small finance banks, with tenure, payout, eligibility, premature-withdrawal and deposit-insurance facts recorded where verified.
+- Corporate bonds restricted to records with a named rating agency and qualifying long-term ratings from AAA to AA- or short-term A1+, while clearly explaining that ratings are opinions and do not eliminate default or liquidity risk.
+- A controlled, admin-reviewed data-entry or upload workflow with provenance, version history, and explicit verification status.
+- Comparisons associated with upcoming maturities and user-selected investment horizons.
+- A comparison view that distinguishes published rates, coupons, discount yields and yields to maturity rather than treating them as equivalent.
+- Optional AI explanations based only on fresh, verified records selected by deterministic application logic.
+- Administrative review, correction, superseding, withdrawal and deactivation of market records.
 
 #### Later phases, subject to separate source and comparison design
 
 - Government small-savings products using official government publications.
-- Government securities or T-bills using appropriate official market data.
-- Rate-change alerts after data refresh operations are proven reliable.
+- Automated source ingestion and rate-change alerts after source formats, freshness checks and operational ownership are proven reliable.
 
-Do not include corporate bonds until credit risk, secondary-market pricing, liquidity, data licensing, and comparison methodology have been separately assessed.
+Do not widen the corporate-bond universe beyond the stated rating filters until credit risk, secondary-market pricing, liquidity, data licensing, and comparison methodology have been separately assessed.
 
 ### 8. Market data requirements
 
@@ -86,7 +85,7 @@ Each market record must preserve:
 - Institution and product identifier.
 - Product category and customer category, if applicable.
 - Tenure or tenure band.
-- Published annual rate and rate type.
+- Published annual rate and explicit rate type: published FD rate, coupon, yield to maturity, or discount yield.
 - Payout or compounding description, if provided by the source.
 - Minimum and maximum investment amount, if provided.
 - Eligibility and special-rate conditions.
@@ -102,10 +101,20 @@ Each market record must preserve:
 - Record the exact source URL and the date the source says the rate takes effect.
 - Do not silently substitute third-party comparison sites when a primary source is unavailable.
 - Unavailable, ambiguous, or conflicting terms must be marked for review, not inferred by AI.
-- Define a freshness threshold for each source before launch. Exclude stale records from current-opportunity results, while allowing them to be shown as historical when clearly labelled.
+- Apply category-specific freshness windows: initially 2 calendar days for government securities and corporate bonds, and 14 calendar days for bank FD rate cards. These are operational defaults, not claims about how often an issuer changes its rates; stale records are excluded from current-opportunity results.
 - Do not assume a source offers an API or stable page format. Automated ingestion must detect format changes and stop publishing affected records until reviewed.
 
 For the MVP, reviewed manual entry or controlled upload is acceptable if automated collection is not reliable. Every update must retain the previous version and its provenance.
+
+
+
+### Current implementation boundary
+
+The current implementation stores reviewed records in the `marketOpportunities` collection. An administrator creates each record through `POST /api/admin/market-opportunities`; a record appears to users only when its verification status is `verified`, its status is `active`, its source URL is HTTPS, its effective/expiry dates are valid, and its category-specific freshness window has not elapsed. `GET /api/market-opportunities` returns only eligible current records. Creating a new version can supersede an earlier record with the same product key.
+
+This is a controlled catalogue, not an automatic market-data feed. No bank, exchange, rating-agency or government website is currently scraped or polled by the application. The AI model is not a search engine: it explains only the verified records supplied by YieldFlow. Until a source connector or reviewed record-entry process populates the catalogue, the correct user-facing result is that no current verified opportunities are available—not invented market rates.
+
+Initial freshness defaults are 2 days for government securities, 14 days for bank FD rate cards, and 2 days for corporate bonds. These values are deliberately conservative operational gates and should be reviewed with source owners before production use.
 
 ### 9. Comparison rules
 
@@ -125,10 +134,11 @@ The application must select comparable records and calculate differences; the AI
 
 AI may:
 
-- Explain why an offer matched the user's selected criteria.
-- Summarize differences among the verified records supplied to it.
-- Explain terms and caveats already present in those records.
-- Answer follow-up questions using only the supplied market facts.
+- Explain why a verified offer matches the user's selected criteria.
+- Summarize differences among verified records supplied to it, while preserving each record's rate type.
+- Explain terms, source dates, ratings, and caveats already present in those records.
+- Discuss portfolio maturity and concentration context without generating a buy/sell instruction.
+- Answer follow-up questions using only supplied market facts and source links.
 
 AI must not:
 
@@ -190,11 +200,11 @@ For AI explanations:
 - Approve tenure tolerance, eligibility filters, and payout comparability rules.
 - Confirm privacy, consent, shared-portfolio, and legal-review requirements.
 
-#### Phase 1: Verified bank-FD dataset
+#### Phase 1: Verified opportunity catalogue
 
-- Implement market records, provenance, versioning, and review states.
-- Start with a limited institution set and controlled, reviewed updates.
-- Confirm source quality and operating ownership before enabling user-facing comparisons.
+- Implement versioned market records, provenance, category-specific freshness, and review states for government securities, bank FDs, and the constrained corporate-bond set.
+- Start with a limited set of official sources and controlled admin-reviewed entry; do not scrape sources until their terms and formats are approved.
+- Confirm source quality and operational ownership before presenting records as current.
 
 #### Phase 2: Maturity-linked comparisons
 
@@ -210,7 +220,8 @@ For AI explanations:
 
 #### Phase 4: Expand coverage
 
-- Assess each new product category independently.
+- Add reliable source connectors and automated refresh only after source terms, stable formats, licensing and failure handling are approved.
+- Assess any new product category independently.
 - Add alerts only after source freshness and operational ownership are demonstrated.
 
 ### 13. Success measures
