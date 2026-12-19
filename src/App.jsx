@@ -432,6 +432,11 @@ function App() {
   }, [])
 
   useEffect(() => {
+    // Wake the separately deployed AI service in the background; never gate app startup.
+    fetch('/api/ai/health', { method: 'GET', cache: 'no-store' }).catch(() => {})
+  }, [])
+
+  useEffect(() => {
     const loadSession = async () => {
       if (isDemoMode) {
         return
@@ -2542,6 +2547,8 @@ function App() {
   }
 
   const dashboardProps = {
+    aiResearchOwnerUserId: activePortfolioOwnerId,
+    canRunAiResearch: sessionState.authenticated && !isDemoMode && activeDeposits.length > 0,
     dashboardPreviewLimit: DASHBOARD_PREVIEW_LIMIT,
     dashboardUpcomingCashWindowDays: DASHBOARD_UPCOMING_CASH_WINDOW_DAYS,
     dashboardTaxHighlights,
