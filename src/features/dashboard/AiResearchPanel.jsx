@@ -105,7 +105,7 @@ function ResearchMarkdown({ content }) {
   return <div className="ai-research-markdown">{blocks}</div>
 }
 
-export default function AiResearchPanel({ ownerUserId, holderName = '' }) {
+function AiResearchPanelContent({ ownerUserId, holderName = '' }) {
   const requestSequence = useRef(0)
   const [marketOpportunities, setMarketOpportunities] = useState([])
   const [marketDataStatus, setMarketDataStatus] = useState('')
@@ -116,20 +116,9 @@ export default function AiResearchPanel({ ownerUserId, holderName = '' }) {
   const [error, setError] = useState('')
   const [isLoading, setIsLoading] = useState(false)
 
-  useEffect(() => {
+  useEffect(() => () => {
     requestSequence.current += 1
-    setQuestion('')
-    setReply('')
-    setMarketOpportunities([])
-    setMarketDataStatus('')
-    setModel('')
-    setGeneratedAt('')
-    setError('')
-    setIsLoading(false)
-    return () => {
-      requestSequence.current += 1
-    }
-  }, [ownerUserId, holderName])
+  }, [])
 
   const runResearch = async (event) => {
     event.preventDefault()
@@ -263,4 +252,9 @@ export default function AiResearchPanel({ ownerUserId, holderName = '' }) {
       ) : null}
     </article>
   )
+}
+
+export default function AiResearchPanel(props) {
+  const identity = `${props.ownerUserId || ''}:${props.holderName || ''}`
+  return <AiResearchPanelContent key={identity} {...props} />
 }
