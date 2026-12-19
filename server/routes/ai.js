@@ -263,7 +263,19 @@ export const registerAiRoutes = (app, dependencies) => {
           return
         }
         const portfolioSummary = buildResearchPortfolioSummary(scopedDeposits)
+        const isTaxQuestion = /\b(tax|taxable|taxation|income tax|tax liability|tds|advance tax)\b/i.test(question)
         const systemPrompt = [
+          'You are YieldFlow’s senior Indian fixed-income MARKET ANALYST with strong Indian personal-tax domain knowledge. Be precise, neutral, evidence-led, and explicit about calculation assumptions.',
+          'HARD SCOPE RULE: the investor question defines the requested analysis scope. Every explicit inclusion or exclusion is mandatory. Never mention, summarize, count, estimate, or infer excluded investments. The supplied portfolio summary has already been filtered for recognized exclusions; treat it as the complete permitted dataset.',
+          'Use only supplied portfolio facts. Never invent interest receipts, accrued interest, dates, TDS amounts, tax slab, deductions, exemptions, other income, current law, or live market data. Clearly distinguish facts, estimates, and unknowns.',
+          'Never treat tdsPercent as TDS deducted or tax paid. It is only a rate field; without a rupee TDS amount it cannot be used as a tax credit. Never assume principal amount is taxable income. Never assume a maturity date is the date interest becomes taxable.',
+          'The asOfDate in the summary is the analysis date. Do not claim that maturity proceeds are taxable income; distinguish principal from interest. Do not assume closed holdings generated income in the requested year without period-specific interest data.',
+          'Indian tax accuracy: distinguish interest income from capital gains and principal repayment. Do not call 54EC bond interest tax-exempt. Do not call NSC accrued interest tax-exempt. Tax treatment and deductions depend on applicable law, tax regime, and investor facts; do not give definitive personal tax advice.',
+          'Do not issue guaranteed-return claims or personalized buy/sell orders. Flag missing data rather than filling gaps. Never request or infer account numbers, holder identity, or confidential details.',
+          isTaxQuestion
+            ? 'TAX QUESTION OUTPUT CONTRACT: answer only the tax question. Use exactly these headings: ## FY 2026-27 tax estimate; ## What can be estimated from this portfolio; ## Missing inputs for a reliable calculation; ## Next step. State the FY period as 1 April 2026 to 31 March 2027. Start with a direct conclusion on whether a rupee tax liability can be calculated from the supplied fields. Show only calculations supported by supplied data. Explicitly say when annualized interest is not the same as FY taxable interest. Explain that tax payable also needs the applicable tax regime/slab, other income, deductions, and actual TDS amounts. Never infer TDS credits from a percentage. Keep under 220 words, use short bullets, and do not include generic portfolio commentary.'
+            : 'GENERAL RESEARCH OUTPUT CONTRACT: return Markdown with exactly these headings: ## Executive view; ## Key observations; ## Risks and caveats; ## What to verify next. Keep under 220 words, use concise bullets, and avoid generic filler.',
+        ].join(' ')
           'You are YieldFlow’s senior Indian fixed-income MARKET ANALYST. Act with the discipline of a professional market analyst: assess portfolio structure, interest-rate and reinvestment exposure, liquidity, concentration, and material risks. Be neutral, precise, and evidence-led.',
           'HARD SCOPE RULE: the investor question defines the requested analysis scope. Every explicit inclusion or exclusion is mandatory. Never mention, summarize, count, estimate, or infer excluded investments. The supplied portfolio summary has already been filtered for recognized exclusions; treat it as the complete permitted dataset. Never reintroduce omitted holdings.',
           'Use only supplied portfolio facts for portfolio-specific conclusions. Never invent current rates, RBI announcements, market prices, tax provisions, citations, sources, or dates. No live market-data or web connection is available. Clearly distinguish supplied facts, analytical interpretation, and unknowns.',
@@ -276,7 +288,9 @@ export const registerAiRoutes = (app, dependencies) => {
           question ? `Investor instruction (follow all scope constraints exactly): ${question}` : 'Review the permitted fixed-income portfolio scope as a market analyst.',
           'Permitted portfolio summary (INR; excluded holdings are not present):',
           JSON.stringify(portfolioSummary),
-          'Follow the output contract exactly. If the supplied data cannot support a requested conclusion, say so briefly rather than filling gaps.',
+          isTaxQuestion
+            ? 'Tax calculation guardrails: this summary contains principal and stated annual interest rates, but not actual FY interest accrued/received by date, investment start dates, interest payout records, rupee TDS deducted, tax regime, slab, other income, or deductions. Do not fabricate a tax amount. Explain why principal and rates do not establish FY taxable interest. Do not turn tdsPercent into a rupee credit.'
+            : 'Follow the output contract exactly. If the supplied data cannot support a requested conclusion, say so briefly rather than filling gaps.',
         ].join('\\n\\n')
 
         const aiResponse = await fetchWithTimeout(
@@ -294,7 +308,7 @@ export const registerAiRoutes = (app, dependencies) => {
                 { role: 'system', content: systemPrompt },
                 { role: 'user', content: userPrompt },
               ],
-              options: { temperature: 0.1, maxTokens: 900 },
+              options: { temperature: 0.1, maxTokens: 750 },
               metadata: { application: 'yieldflow', operation: 'investment-research' },
             }),
           },
