@@ -4,6 +4,8 @@ export const MARKET_OPPORTUNITY_CATEGORIES = Object.freeze([
   'corporate_bond',
 ])
 
+export const MARKET_AVAILABILITY_TYPES = Object.freeze(['offer', 'market_observation', 'reference_yield'])
+
 export const MARKET_DATA_FRESHNESS_DAYS = Object.freeze({
   government_security: 2,
   bank_fd: 14,
@@ -27,7 +29,7 @@ const safeHttpsUrl = (value) => {
 export const isCurrentVerifiedOpportunity = (record, asOf = new Date()) => {
   const category = String(record?.category || '')
   const freshnessDays = MARKET_DATA_FRESHNESS_DAYS[category]
-  if (!freshnessDays) return false
+  if (!freshnessDays || !MARKET_AVAILABILITY_TYPES.includes(record?.availabilityType)) return false
   if (record?.verificationStatus !== 'verified' || record?.status !== 'active') return false
   if (!safeHttpsUrl(record?.sourceUrl)) return false
 
