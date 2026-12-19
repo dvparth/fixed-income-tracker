@@ -28,6 +28,7 @@ import {
   SUPPORTED_BACKUP_WORKBOOK_VERSIONS,
 } from '../shared/systemBackup.js'
 import { registerAdminRoutes } from './routes/admin.js'
+import { registerAiRoutes } from './routes/ai.js'
 import { registerAuthRoutes } from './routes/auth.js'
 import { registerBackupRoutes } from './routes/backup.js'
 import { registerInvestmentImportRoutes } from './routes/investmentImport.js'
@@ -222,6 +223,8 @@ const coreServices = createCoreServices({
   sessionSecret,
   generateInterestEvents,
   z,
+  rateLimit,
+  ipKeyGenerator,
 })
 const {
   connectDatabase,
@@ -350,6 +353,8 @@ const routeDependencies = {
 }
 
 registerSystemRoutes(app, routeDependencies)
+
+registerAiRoutes(app, routeDependencies)
 
 registerAuthRoutes(app, routeDependencies)
 
