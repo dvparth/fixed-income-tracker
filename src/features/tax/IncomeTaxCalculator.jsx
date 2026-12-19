@@ -118,6 +118,7 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
   const [result, setResult] = useState(null)
   const [error, setError] = useState(null)
   const [isCalculating, setIsCalculating] = useState(false)
+  const [isExpanded, setIsExpanded] = useState(false)
 
   const interestSummary = result?.interestSummary
   const closedCount = useMemo(
@@ -280,8 +281,18 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
           : result?.provider && result?.calculation
             ? <span className="pill">Provisional API rules</span>
             : null}
+        <button
+          type="button"
+          className="secondary-btn"
+          aria-expanded={isExpanded}
+          onClick={() => setIsExpanded((expanded) => !expanded)}
+        >
+          {isExpanded ? 'Hide calculator' : 'Show calculator'}
+        </button>
       </div>
 
+      {isExpanded ? (
+        <>
       <form onSubmit={calculate} className="tax-api-form">
         <div className="tax-api-form-grid">
           <NumericField label="Age during the selected FY" value={age} onChange={setAge} />
@@ -446,6 +457,8 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
             This is an estimate based on the income and deductions entered. The free API does not accept rupee TDS/TCS or advance-tax credits, so displayed tax is before those credits. TDS percentages are not treated as tax already paid. Verify the result against Form 26AS / AIS and the applicable law before filing.
           </p>
           </section>
+        </>
+      ) : null}
         </>
       ) : null}
     </section>
