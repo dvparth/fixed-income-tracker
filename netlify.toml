@@ -7,6 +7,19 @@
   # Netlify secrets scanning can flag some of these values as false positives.
   SECRETS_SCAN_OMIT_KEYS = "VITE_API_BASE_URL,VITE_API_PROXY_TARGET,VITE_DASHBOARD_PREVIEW_LIMIT,VITE_DASHBOARD_UPCOMING_CASH_WINDOW_DAYS,VITE_GOOGLE_CLIENT_ID,VITE_GOOGLE_DRIVE_BACKUP_FOLDER_NAME,VITE_GOOGLE_DRIVE_SCOPE,VITE_GOOGLE_IDENTITY_SCRIPT_URL,VITE_GOOGLE_ACCESS_TOKEN_REFRESH_SKEW_SECONDS,VITE_SESSION_ACTIVITY_THROTTLE_SECONDS,VITE_SESSION_TIMEOUT_MINUTES,VITE_SESSION_WARNING_MINUTES,VITE_DEPOSIT_MATURING_SOON_WINDOW_DAYS,VITE_DEPOSIT_GROUP_SECTION_LIMIT,VITE_GOOGLE_DRIVE_API_PAGE_SIZE,VITE_DEFAULT_BACKUP_DESTINATION"
 
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+  external_node_modules = ["cors", "exceljs", "express", "express-rate-limit", "helmet", "mongoose", "multer", "zod"]
+
+# Keep this rule before the SPA fallback so API requests reach Express.
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/api/:splat"
+  status = 200
+  force = true
+
+# Frontend client-side routes.
 [[redirects]]
   from = "/*"
   to = "/index.html"
