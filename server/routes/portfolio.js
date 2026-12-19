@@ -372,6 +372,7 @@ export const registerPortfolioRoutes = (app, dependencies) => {
 
   const taxCalculationBodySchema = z.object({
     age: z.number().int().min(0).max(120),
+    residentialStatus: z.literal('resident'),
     regime: z.enum(['new', 'old', 'both']).default('both'),
     income: z.object({
       salary: z.number().min(0).optional(),
@@ -456,6 +457,16 @@ export const registerPortfolioRoutes = (app, dependencies) => {
         return;
       }
 
+      if (String(ownerSummary.ownerType || 'Individual').toLowerCase() !== 'individual') {
+        response.status(422).json({
+          code: 'UNSUPPORTED_TAXPAYER_CATEGORY',
+          message: 'The free API contract currently supports individual tax calculations only.',
+          fy: fy.label,
+          interestSummary: ownerSummary,
+        });
+        return;
+      }
+
       const providerBaseUrl = 'https://ca.lsync.io/api/public/calc';
       const versionResponse = await fetch(`${providerBaseUrl}/version`, {
         headers: { Accept: 'application/json' },
@@ -505,7 +516,12 @@ export const registerPortfolioRoutes = (app, dependencies) => {
         signal: AbortSignal.timeout(15000),
       });
       const calculationPayload = await calculationResponse.json().catch(() => null);
-      if (!calculationResponse.ok || calculationPayload?.ok !== true) {
+      if (
+        !calculationResponse.ok ||
+        calculationPayload?.ok !== true ||
+        calculationPayload?.result?.verified !== true ||
+        calculationPayload?.result?.fy !== fy.label
+      ) {
         response.status(calculationResponse.status === 429 ? 429 : 502).json({
           code: calculationResponse.status === 429
             ? 'TAX_API_RATE_LIMITED'
