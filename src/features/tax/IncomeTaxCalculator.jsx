@@ -27,14 +27,16 @@ const NumericField = ({ label, value, onChange, hint }) => (
   </label>
 )
 
-const RegimeResult = ({ title, result }) => {
+const RegimeResult = ({ title, result, actualTds, advanceTax }) => {
   if (!result) return null
+  const enteredCredits = numberOrZero(actualTds) + numberOrZero(advanceTax)
+  const balanceAfterCredits = Number(result.totalTax || 0) - enteredCredits
   return (
     <section className="tax-api-regime-card">
       <div className="section-head">
         <div>
           <h4>{title}</h4>
-          <p>Tax before TDS, TCS and advance-tax credits</p>
+          <p>Gross tax before TDS, TCS and advance-tax credits</p>
         </div>
         <strong>{currency(result.totalTax)}</strong>
       </div>
@@ -46,6 +48,12 @@ const RegimeResult = ({ title, result }) => {
         <div><dt>Surcharge</dt><dd>{currency(result.surcharge)}</dd></div>
         <div><dt>Cess</dt><dd>{currency(result.cess)}</dd></div>
       </dl>
+      {(enteredCredits > 0) ? (
+        <div className="tax-api-balance">
+          <span>{balanceAfterCredits >= 0 ? 'Indicative balance after entered credits' : 'Indicative refund after entered credits'}</span>
+          <strong>{currency(Math.abs(balanceAfterCredits))}</strong>
+        </div>
+      ) : null}
       <details>
         <summary>View calculation working</summary>
         <ol className="tax-api-trace">
@@ -73,6 +81,14 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
     businessIncome: '',
     dividendIncome: '',
     familyPension: '',
+    houseSelfOccupiedInterest: '',
+    houseLetOutAnnualRent: '',
+    houseLetOutMunicipalTaxes: '',
+    houseLetOutInterest: '',
+    stcgEquity: '',
+    ltcgEquity: '',
+    stcgOther: '',
+    ltcgOther: '',
   })
   const [deductions, setDeductions] = useState({
     sec80C: '',
@@ -83,6 +99,15 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
     sec80U: '',
     other: '',
   })
+  const [hra, setHra] = useState({
+    basic: '',
+    da: '',
+    hraReceived: '',
+    rentPaid: '',
+    metro: false,
+  })
+  const [actualTds, setActualTds] = useState('')
+  const [advanceTax, setAdvanceTax] = useState('')
   const [result, setResult] = useState(null)
   const [error, setError] = useState(null)
   const [isCalculating, setIsCalculating] = useState(false)
@@ -103,6 +128,7 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
 
   const updateIncome = (key, value) => setIncome((current) => ({ ...current, [key]: value }))
   const updateDeduction = (key, value) => setDeductions((current) => ({ ...current, [key]: value }))
+  const updateHra = (key, value) => setHra((current) => ({ ...current, [key]: value }))
 
   const calculate = async (event) => {
     event.preventDefault()
@@ -124,22 +150,65 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
       return
     }
 
-    const toAmount = (value) => numberOrZero(value)
+    const amount = (value) => numberOrZero(value)
+    const hasHraInputs = hra.basic !== '' && hra.hraReceived !== '' && hra.rentPaid !== ''
     const requestBody = {
       age: Number(age),
       residentialStatus,
       regime,
-      income: Object.fromEntries(
-        Object.entries(income).map(([key, value]) => [key, toAmount(value)]),
-      ),
+      income: {
+        salary: amount(income.salary),
+        otherIncome: amount(income.otherIncome),
+        savingsInterest: amount(income.savingsInterest),
+        businessIncome: amount(income.businessIncome),
+        dividendIncome: amount(income.dividendIncome),
+        familyPension: amount(income.familyPension),
+        ...(income.houseSelfOccupiedInterest !== '' || income.houseLetOutAnnualRent !== ''
+          ? {
+              houseProperty: {
+                selfOccupiedInterest: amount(income.houseSelfOccupiedInterest),
+                ...(income.houseLetOutAnnualRent !== ''
+                  ? {
+                      letOut: {
+                        annualRent: amount(income.houseLetOutAnnualRent),
+                        municipalTaxes: amount(income.houseLetOutMunicipalTaxes),
+                        interest: amount(income.houseLetOutInterest),
+                      },
+                    }
+                  : {}),
+              },
+            }
+          : {}),
+        ...(income.stcgEquity !== '' || income.ltcgEquity !== '' || income.stcgOther !== '' || income.ltcgOther !== ''
+          ? {
+              capitalGains: {
+                stcgEquity: amount(income.stcgEquity),
+                ltcgEquity: amount(income.ltcgEquity),
+                stcgOther: amount(income.stcgOther),
+                ltcgOther: amount(income.ltcgOther),
+              },
+            }
+          : {}),
+      },
       deductions: {
         ...Object.fromEntries(
           Object.entries(deductions)
             .filter(([key]) => key !== 'sec80D')
-            .map(([key, value]) => [key, toAmount(value)]),
+            .map(([key, value]) => [key, amount(value)]),
         ),
-        sec80D: { self: toAmount(deductions.sec80D) },
+        sec80D: { self: amount(deductions.sec80D) },
       },
+      ...(hasHraInputs
+        ? {
+            hra: {
+              basic: amount(hra.basic),
+              da: amount(hra.da),
+              hraReceived: amount(hra.hraReceived),
+              rentPaid: amount(hra.rentPaid),
+              metro: hra.metro,
+            },
+          }
+        : {}),
     }
 
     try {
@@ -208,8 +277,9 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
 
         <details className="tax-api-input-details" open>
           <summary>Other taxable income (annual amounts)</summary>
+          <p className="tax-api-help">Enter amounts excluding fixed-deposit and other investment interest already tracked by YieldFlow. Portfolio interest is added automatically.</p>
           <div className="tax-api-form-grid">
-            <NumericField label="Salary income" value={income.salary} onChange={(value) => updateIncome('salary', value)} />
+            <NumericField label="Gross salary income" value={income.salary} onChange={(value) => updateIncome('salary', value)} />
             <NumericField label="Other income" value={income.otherIncome} onChange={(value) => updateIncome('otherIncome', value)} />
             <NumericField label="Savings-account interest" value={income.savingsInterest} onChange={(value) => updateIncome('savingsInterest', value)} />
             <NumericField label="Business / professional income" value={income.businessIncome} onChange={(value) => updateIncome('businessIncome', value)} />
@@ -219,17 +289,53 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
         </details>
 
         <details className="tax-api-input-details">
+          <summary>House property and capital gains</summary>
+          <div className="tax-api-form-grid">
+            <NumericField label="Self-occupied home-loan interest" value={income.houseSelfOccupiedInterest} onChange={(value) => updateIncome('houseSelfOccupiedInterest', value)} />
+            <NumericField label="Let-out property annual rent" value={income.houseLetOutAnnualRent} onChange={(value) => updateIncome('houseLetOutAnnualRent', value)} />
+            <NumericField label="Let-out property municipal taxes" value={income.houseLetOutMunicipalTaxes} onChange={(value) => updateIncome('houseLetOutMunicipalTaxes', value)} />
+            <NumericField label="Let-out property loan interest" value={income.houseLetOutInterest} onChange={(value) => updateIncome('houseLetOutInterest', value)} />
+            <NumericField label="Equity STCG" value={income.stcgEquity} onChange={(value) => updateIncome('stcgEquity', value)} />
+            <NumericField label="Equity LTCG" value={income.ltcgEquity} onChange={(value) => updateIncome('ltcgEquity', value)} />
+            <NumericField label="Other-asset STCG" value={income.stcgOther} onChange={(value) => updateIncome('stcgOther', value)} />
+            <NumericField label="Other-asset LTCG" value={income.ltcgOther} onChange={(value) => updateIncome('ltcgOther', value)} />
+          </div>
+        </details>
+
+        <details className="tax-api-input-details">
           <summary>Old-regime deductions (annual amounts)</summary>
           <div className="tax-api-form-grid">
             <NumericField label="Section 80C" value={deductions.sec80C} onChange={(value) => updateDeduction('sec80C', value)} />
             <NumericField label="Section 80CCD(1B)" value={deductions.sec80CCD1B} onChange={(value) => updateDeduction('sec80CCD1B', value)} />
-            <NumericField label="Section 80D" value={deductions.sec80D} onChange={(value) => updateDeduction('sec80D', value)} />
+            <NumericField label="Section 80D — self" value={deductions.sec80D} onChange={(value) => updateDeduction('sec80D', value)} />
             <NumericField label="Section 80E" value={deductions.sec80E} onChange={(value) => updateDeduction('sec80E', value)} />
             <NumericField label="Section 80DD" value={deductions.sec80DD} onChange={(value) => updateDeduction('sec80DD', value)} />
             <NumericField label="Section 80U" value={deductions.sec80U} onChange={(value) => updateDeduction('sec80U', value)} />
             <NumericField label="Other eligible deductions" value={deductions.other} onChange={(value) => updateDeduction('other', value)} />
           </div>
           <small>Enter only deductions actually eligible and supported by records. The API applies its statutory caps.</small>
+          <div className="tax-api-form-grid">
+            <NumericField label="HRA — basic plus eligible DA" value={hra.basic} onChange={(value) => updateHra('basic', value)} />
+            <NumericField label="HRA received" value={hra.hraReceived} onChange={(value) => updateHra('hraReceived', value)} />
+            <NumericField label="Rent paid" value={hra.rentPaid} onChange={(value) => updateHra('rentPaid', value)} />
+            <NumericField label="DA (optional)" value={hra.da} onChange={(value) => updateHra('da', value)} />
+            <label className="field tax-api-field">
+              <span>Metro city for HRA</span>
+              <select value={hra.metro ? 'yes' : 'no'} onChange={(event) => updateHra('metro', event.target.value === 'yes')}>
+                <option value="no">Non-metro</option>
+                <option value="yes">Metro</option>
+              </select>
+            </label>
+          </div>
+        </details>
+
+        <details className="tax-api-input-details">
+          <summary>Actual tax credits (not sent to the API)</summary>
+          <div className="tax-api-form-grid">
+            <NumericField label="Actual TDS paid / credited in rupees" value={actualTds} onChange={setActualTds} hint="Use Form 26AS / AIS or certificates, not a TDS percentage." />
+            <NumericField label="Advance tax paid in rupees" value={advanceTax} onChange={setAdvanceTax} />
+          </div>
+          <small>These figures are used only to show an indicative balance after credits. They are not transmitted to the free API.</small>
         </details>
 
         <button className="primary-btn" type="submit" disabled={isCalculating || !ownerName}>
@@ -252,7 +358,7 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
           <div className="section-head">
             <div>
               <h4>Portfolio interest included</h4>
-              <p>FY-accrued / taxable-interest estimate from open and closed investments.</p>
+              <p>FY-accrued interest from all non-archived investments, including closed investments and deposits maturing after this FY.</p>
             </div>
             <strong>{currency(result.interestSummary.totalEstimatedTaxableInterest)}</strong>
           </div>
@@ -274,8 +380,8 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
             <strong>{result.calculation.recommended === 'new' ? 'New regime' : 'Old regime'} suggested by API</strong>
           </div>
           <div className="tax-api-regime-grid">
-            {taxResult.new ? <RegimeResult title="New tax regime" result={taxResult.new} /> : null}
-            {taxResult.old ? <RegimeResult title="Old tax regime" result={taxResult.old} /> : null}
+            {taxResult.new ? <RegimeResult title="New tax regime" result={taxResult.new} actualTds={actualTds} advanceTax={advanceTax} /> : null}
+            {taxResult.old ? <RegimeResult title="Old tax regime" result={taxResult.old} actualTds={actualTds} advanceTax={advanceTax} /> : null}
           </div>
           <p className="tax-api-disclaimer">
             This is an estimate based on the income and deductions entered. The free API does not accept rupee TDS/TCS or advance-tax credits, so displayed tax is before those credits. TDS percentages are not treated as tax already paid. Verify the result against Form 26AS / AIS and the applicable law before filing.
