@@ -234,6 +234,8 @@ function AiResearchPanelContent({ ownerUserId, holderName = '' }) {
                     {offer.creditRating ? <p>Rating: {offer.creditRating} ({offer.ratingAgency}) — rating is not a guarantee against default or loss.</p> : null}
                     {offer.category === 'bank_fd' ? <p>Verify current DICGC insurance eligibility and aggregate coverage for all deposits held at the same bank.</p> : null}
                     {offer.category === 'government_security' ? <p>Government securities can fluctuate in market value before maturity; SDLs are state-government borrowings, not central-government securities.</p> : null}
+                    {offer.minimumInvestment != null ? <p>Minimum investment: ₹{Number(offer.minimumInvestment).toLocaleString('en-IN')}</p> : null}
+                    {offer.maximumInvestment != null ? <p>Maximum investment: ₹{Number(offer.maximumInvestment).toLocaleString('en-IN')}</p> : null}
                     {offer.payoutFrequency ? <p>Payout: {offer.payoutFrequency}</p> : null}
                     {offer.liquidityTerms ? <p>Liquidity: {offer.liquidityTerms}</p> : null}
                     {offer.eligibility ? <p>Eligibility: {offer.eligibility}</p> : null}
