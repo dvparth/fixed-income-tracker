@@ -285,7 +285,9 @@ export const registerAiRoutes = (app, dependencies) => {
               '- No current product can be responsibly ranked until verified government-security, bank-FD, or qualifying corporate-bond records are available.',
               '',
               '## Fit with your portfolio',
-              '- Your portfolio maturity ladder is available for review, but there are no verified market offers against which to compare reinvestment options.',
+              portfolioSummary.recordsAnalyzed
+                ? '- Your portfolio maturity ladder is available for review, but there are no verified market offers against which to compare reinvestment options.'
+                : '- No current holdings are in scope. Market discovery can still be explored once verified market records are available.',
               '',
               '## Risks and verification',
               '- Do not rely on AI-generated rates or product names. Verify published terms, eligibility, liquidity, and source dates with the issuer before acting.',
