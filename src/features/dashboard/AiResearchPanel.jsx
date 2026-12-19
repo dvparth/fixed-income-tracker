@@ -220,8 +220,8 @@ export default function AiResearchPanel({ ownerUserId, holderName = '' }) {
         <>
           <section className="ai-research-result" aria-live="polite" aria-label="AI research result">
           <div className="ai-research-result-meta">
-            <strong>Research summary</strong>
-            <span>{model}{generatedAt ? ` · ${new Date(generatedAt).toLocaleString()}` : ''}</span>
+            <strong>Market research</strong>
+            <span>{model || 'Sourced opportunity catalogue'}{generatedAt ? ` · ${new Date(generatedAt).toLocaleString()}` : ''}</span>
           </div>
           {reply ? <ResearchMarkdown content={reply} /> : <p>The AI explanation is unavailable, but the verified market records below remain available for review.</p>}
           <p>For education only, not personalized investment, tax or legal advice. Verify time-sensitive facts with authoritative sources before acting.</p>
