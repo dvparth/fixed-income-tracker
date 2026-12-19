@@ -4900,6 +4900,102 @@
   color: var(--text-muted);
   font-size: 0.76rem;
 }
+.market-admin-panel {
+  display: grid;
+  gap: 18px;
+}
+.market-admin-form {
+  display: grid;
+  gap: 14px;
+}
+.market-admin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+}
+.market-admin-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+.market-admin-field input,
+.market-admin-field select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 9px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--card-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 400;
+}
+.market-admin-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.market-admin-actions p,
+.market-admin-success {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+.market-admin-success {
+  color: #16845b;
+}
+.market-admin-records {
+  display: grid;
+  gap: 9px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-color);
+}
+.market-admin-records h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.market-admin-record {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 0.82rem;
+}
+.market-admin-record > div {
+  display: grid;
+  gap: 3px;
+}
+.market-admin-record span {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+.market-admin-record a {
+  color: var(--accent-color);
+  font-weight: 700;
+}
+@media (max-width: 640px) {
+  .market-admin-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .market-admin-actions .primary-btn {
+    width: 100%;
+  }
+  .market-admin-record {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .market-admin-record a {
+    grid-column: 1 / -1;
+  }
+}
 .ai-research-opportunities {
   display: grid;
   gap: 12px;
