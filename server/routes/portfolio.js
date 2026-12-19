@@ -29,7 +29,8 @@ export const registerPortfolioRoutes = (app, dependencies) => {
     taxQuerySchema,
     validateRequest,
     writeAdminAuditLog,
-    writeRateLimiter
+    writeRateLimiter,
+    z
   } = dependencies
 
   const normalizeSalarySaving = (saving, investmentById = new Map()) => {
@@ -367,6 +368,189 @@ export const registerPortfolioRoutes = (app, dependencies) => {
 
     response.json(summary)
   })
+
+
+  const taxCalculationBodySchema = z.object({
+    age: z.number().int().min(0).max(120),
+    regime: z.enum(['new', 'old', 'both']).default('both'),
+    income: z.object({
+      salary: z.number().min(0).optional(),
+      otherIncome: z.number().min(0).optional(),
+      savingsInterest: z.number().min(0).optional(),
+      businessIncome: z.number().min(0).optional(),
+      dividendIncome: z.number().min(0).optional(),
+      familyPension: z.number().min(0).optional(),
+      employerNps: z.number().min(0).optional(),
+      basicSalary: z.number().min(0).optional(),
+      professionalTax: z.number().min(0).optional(),
+    }).strict().default({}),
+    deductions: z.object({
+      sec80C: z.number().min(0).optional(),
+      sec80CCD1B: z.number().min(0).optional(),
+      sec80D: z.object({
+        self: z.number().min(0).optional(),
+        parents: z.number().min(0).optional(),
+        parentsSenior: z.boolean().optional(),
+        preventiveCheckup: z.number().min(0).optional(),
+      }).strict().optional(),
+      sec80E: z.number().min(0).optional(),
+      sec80U: z.number().min(0).optional(),
+      sec80DD: z.number().min(0).optional(),
+      other: z.number().min(0).optional(),
+    }).strict().default({}),
+    hra: z.object({
+      basic: z.number().min(0),
+      da: z.number().min(0).optional(),
+      hraReceived: z.number().min(0),
+      rentPaid: z.number().min(0),
+      metro: z.boolean(),
+    }).strict().optional(),
+  }).strict();
+
+  const taxCalculationQuerySchema = taxQuerySchema.extend({
+    ownerName: z.string().trim().min(1).max(120),
+  }).strict();
+
+  app.post(
+    '/api/tax-calculation',
+    writeRateLimiter,
+    requireAuth,
+    validateRequest(taxCalculationQuerySchema, 'query'),
+    resolvePortfolioContext,
+    validateRequest(taxCalculationBodySchema),
+    async (request, response) => {
+      const fy = parseFinancialYearLabel(String(request.query.fy || ''));
+      const selectedOwnerName = String(request.query.ownerName || '').trim();
+      const [deposits, masterData] = await Promise.all([
+        Deposit.find({
+          ownerUserId: request.portfolioContext.ownerUserId,
+          isDeleted: { $ne: true },
+        }).lean(),
+        getMasterData(request.portfolioContext.ownerUserId, {
+          createIfMissing: request.portfolioContext.isOwner,
+        }),
+      ]);
+
+      // Deliberately include closed investments. The selected-FY interest engine
+      // clips each investment's accrual to the FY, including a future maturity
+      // that falls after 31 March and a closure that occurred during this FY.
+      const portfolioSummary = generateOwnerWiseFYTaxSummary(
+        deposits.map((deposit) =>
+          buildTaxEstimationInvestmentInput(normalizeDepositDoc(deposit)),
+        ),
+        fy,
+        masterData.owners || [],
+      );
+      const ownerSummary = portfolioSummary.ownerWiseSummary.find(
+        (owner) =>
+          String(owner.ownerName || '').trim().toLowerCase() ===
+          selectedOwnerName.toLowerCase(),
+      );
+
+      if (!ownerSummary) {
+        response.status(404).json({
+          code: 'OWNER_TAX_DATA_NOT_FOUND',
+          message: 'No investments with usable interest data were found for this owner and financial year.',
+          fy: fy.label,
+        });
+        return;
+      }
+
+      const providerBaseUrl = 'https://ca.lsync.io/api/public/calc';
+      const versionResponse = await fetch(`${providerBaseUrl}/version`, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!versionResponse.ok) {
+        response.status(502).json({
+          code: 'TAX_API_VERSION_UNAVAILABLE',
+          message: 'The free tax calculation API could not verify its current rule versions.',
+          fy: fy.label,
+          interestSummary: ownerSummary,
+        });
+        return;
+      }
+
+      const versionPayload = await versionResponse.json();
+      const selectedRules = (versionPayload.rules || []).find((rule) => rule.fy === fy.label);
+      if (!selectedRules?.verified) {
+        response.status(422).json({
+          code: 'TAX_RULES_UNVERIFIED',
+          message: 'The free tax API has no verified tax rules for this financial year. Interest has been calculated from the portfolio, but tax has not been estimated using provisional rules.',
+          fy: fy.label,
+          provider: 'LS Associates',
+          rulesVersion: selectedRules?.rulesVersion || null,
+          ruleSource: selectedRules?.source || null,
+          interestSummary: ownerSummary,
+        });
+        return;
+      }
+
+      const apiRequest = {
+        fy: fy.label,
+        age: request.body.age,
+        regime: request.body.regime,
+        income: {
+          ...request.body.income,
+          depositInterest: Number(ownerSummary.totalEstimatedTaxableInterest || 0),
+        },
+        deductions: request.body.deductions,
+        ...(request.body.hra ? { hra: request.body.hra } : {}),
+      };
+
+      const calculationResponse = await fetch(`${providerBaseUrl}/income-tax`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(apiRequest),
+        signal: AbortSignal.timeout(15000),
+      });
+      const calculationPayload = await calculationResponse.json().catch(() => null);
+      if (!calculationResponse.ok || calculationPayload?.ok !== true) {
+        response.status(calculationResponse.status === 429 ? 429 : 502).json({
+          code: calculationResponse.status === 429
+            ? 'TAX_API_RATE_LIMITED'
+            : 'TAX_API_CALCULATION_FAILED',
+          message: calculationPayload?.error || 'The free tax calculation API did not return a valid result.',
+          fy: fy.label,
+          interestSummary: ownerSummary,
+        });
+        return;
+      }
+
+      response.json({
+        fy: fy.label,
+        ownerName: ownerSummary.ownerName,
+        interestSummary: ownerSummary,
+        provider: {
+          name: 'LS Associates',
+          engine: calculationPayload.engine,
+          rulesVersion: calculationPayload.result?.rulesVersion,
+          verified: calculationPayload.result?.verified === true,
+          source: selectedRules.source,
+          terms: calculationPayload.terms,
+        },
+        calculation: calculationPayload.result,
+        taxBasis: 'Gross tax before TDS/TCS/advance-tax credits; no rupee TDS credit is inferred from a TDS percentage.',
+        privacy: {
+          sentToProvider: [
+            'financial year',
+            'age',
+            'selected tax regime',
+            'non-identifying income and deduction amounts',
+            'aggregate FY interest from the selected owner’s investments',
+          ],
+          excludedFromProvider: [
+            'owner or holder name',
+            'PAN',
+            'account or certificate numbers',
+            'bank and branch names',
+            'investment IDs',
+            'notes and other personal identifiers',
+          ],
+        },
+      });
+    },
+  );
 
   app.put(
     '/api/master-data',
