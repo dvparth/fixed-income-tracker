@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { requestJson } from '../deposits/depositModel.js'
 
 const numberOrZero = (value) => {
   const number = Number(value)
@@ -235,14 +236,15 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
         fy: selectedFinancialYear,
         ownerName,
       })
-      const response = await fetch(`/api/tax-calculation?${query.toString()}`, {
+      const payload = await requestJson(`/api/tax-calculation?${query.toString()}`, {
         method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        headers: { Accept: 'application/json' },
         body: JSON.stringify(requestBody),
       })
-      const payload = await response.json().catch(() => ({}))
-      if (!response.ok) {
+      setResult(payload)
+    } catch (calculationError) {
+      const payload = calculationError.payload
+      if (payload) {
         setError(payload)
         if (payload.interestSummary) {
           setResult({
@@ -252,11 +254,9 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
             taxableInterestUsed: payload.taxableInterestUsed,
           })
         }
-        return
+      } else {
+        setError({ message: calculationError.message || 'Unable to reach the tax calculation service.' })
       }
-      setResult(payload)
-    } catch (calculationError) {
-      setError({ message: calculationError.message || 'Unable to reach the tax calculation service.' })
     } finally {
       setIsCalculating(false)
     }
