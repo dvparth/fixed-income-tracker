@@ -605,36 +605,62 @@ export const normalizeDeposit = (formValues, existingId, fallbackSrNo, existingD
 }
 
 export const requestJson = async (url, options = {}) => {
-  const apiBaseUrl = String(import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '')
+  const apiBaseUrl = String(import.meta.env?.VITE_API_BASE_URL || '').trim().replace(/\/$/, '')
   const normalizedUrl = String(url || '')
   const requestUrl =
     apiBaseUrl && normalizedUrl.startsWith('/')
       ? `${apiBaseUrl}${normalizedUrl}`
       : normalizedUrl
+  const requestPath = requestUrl.replace(/^https?:\/\/[^/]+/i, '').split('?')[0]
+  const method = String(options.method || 'GET').toUpperCase()
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
 
-  const response = await fetch(requestUrl, {
-    credentials: 'include',
-    headers: {
-      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
-      ...(options.headers || {}),
-    },
-    ...options,
-  })
+  let response
+  try {
+    response = await fetch(requestUrl, {
+      credentials: 'include',
+      headers: {
+        ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+        ...(options.headers || {}),
+      },
+      ...options,
+    })
+  } catch (error) {
+    console.error('API network request failed', {
+      method,
+      path: requestPath,
+      errorName: error?.name,
+      message: error?.message,
+    })
+    throw error
+  }
 
   const data = await response.json().catch(() => null)
   globalThis.dispatchEvent?.(
     new CustomEvent(APP_ACTIVITY_EVENT, {
       detail: {
         url: requestUrl,
-        method: String(options.method || 'GET').toUpperCase(),
+        method,
         ok: response.ok,
       },
     }),
   )
 
   if (!response.ok) {
-    throw new Error(data?.message || `Request failed with status ${response.status}`)
+    const requestId = data?.requestId || response.headers.get('x-request-id') || ''
+    const message = data?.message || `Request failed with status ${response.status}`
+    console.error('API request failed', {
+      requestId: requestId || undefined,
+      method,
+      path: requestPath,
+      status: response.status,
+      message,
+    })
+    const requestIdSuffix = requestId ? ` (Request ID: ${requestId})` : ''
+    const requestError = new Error(`${message}${requestIdSuffix}`)
+    requestError.requestId = requestId || null
+    requestError.status = response.status
+    throw requestError
   }
 
   return data

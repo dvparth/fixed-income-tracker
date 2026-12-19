@@ -1450,6 +1450,8 @@ export const createCoreServices = (dependencies) => {
       return
     }
     const isHighRisk = HIGH_RISK_ACTIONS.has(action)
+    const normalizedOperationKey =
+      typeof operationKey === 'string' ? operationKey.trim() : ''
 
     await YieldflowAuditLog.create(
       [
@@ -1457,7 +1459,7 @@ export const createCoreServices = (dependencies) => {
           actorUserId: actor.id,
           actorEmail: actor.email,
           actorRole: actor.systemRole,
-          operationKey,
+          ...(normalizedOperationKey ? { operationKey: normalizedOperationKey } : {}),
           action,
           targetType,
           targetRecordId,

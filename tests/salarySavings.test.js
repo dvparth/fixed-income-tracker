@@ -39,6 +39,7 @@ const sessionToken = 'salary-savings-test-session'
 const sessionHash = createHmac('sha256', process.env.SERVER_SESSION_SECRET).update(sessionToken).digest('hex')
 const SalarySaving = mongoose.model('SalarySaving')
 const Deposit = mongoose.model('Deposit')
+const YieldflowAuditLog = mongoose.model('YieldflowAuditLog')
 let currentUserRole = 'user'
 const testInvestments = [
   { id: 'investment-1', bankName: 'Test Bank', accountNumber: 'A-1', principalAmount: 1000 },
@@ -47,6 +48,31 @@ const testInvestments = [
 const storedSalarySavings = []
 const authenticatedRequest = (method, path) => request(app)[method](path)
   .set('Cookie', `__Host-yieldflow_session=${encodeURIComponent(sessionToken)}`)
+
+test('audit operation keys are omitted unless a non-empty key is supplied', () => {
+  const baseAudit = {
+    actorUserId: ownerUserId,
+    actorEmail: 'audit@example.test',
+    actorRole: 'admin',
+    action: 'admin.investment.update',
+    targetType: 'investment',
+  }
+
+  const auditWithoutKey = new YieldflowAuditLog(baseAudit).toObject()
+  assert.equal(Object.hasOwn(auditWithoutKey, 'operationKey'), false)
+
+  const auditWithKey = new YieldflowAuditLog({
+    ...baseAudit,
+    operationKey: '  investment:cleanup:source:target  ',
+  }).toObject()
+  assert.equal(auditWithKey.operationKey, 'investment:cleanup:source:target')
+
+  const operationIndex = YieldflowAuditLog.schema.indexes().find(
+    ([fields, options]) => fields.operationKey === 1 && options.name === 'unique_audit_operation',
+  )
+  assert.equal(operationIndex?.[1].unique, true)
+  assert.equal(operationIndex?.[1].sparse, true)
+})
 
 mongoose.model('YieldflowSession').findOne = () => ({
   lean: async () => ({ _id: 'session-id', userId: ownerUserId, expiresAt: new Date(Date.now() + 60_000) }),

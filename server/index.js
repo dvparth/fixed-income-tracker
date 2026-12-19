@@ -377,8 +377,10 @@ app.use((error, request, response, _next) => {
   console.error('Request failed', {
     requestId,
     method: request.method,
-    path: request.originalUrl,
+    path: request.path,
     statusCode: safeStatusCode,
+    errorName: error?.name,
+    errorCode: error?.code,
     message: error?.message,
     stack: error?.stack,
   })

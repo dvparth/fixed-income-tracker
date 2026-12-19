@@ -102,7 +102,7 @@ const auditLogSchema = new mongoose.Schema(
     actorUserId: { type: String, required: true, index: true },
     actorEmail: { type: String, required: true },
     actorRole: { type: String, required: true },
-    operationKey: { type: String, default: null, index: true },
+    operationKey: { type: String, trim: true, default: undefined, index: true },
     action: { type: String, required: true, index: true },
     targetType: { type: String, required: true },
     targetRecordId: { type: String, default: '' },
