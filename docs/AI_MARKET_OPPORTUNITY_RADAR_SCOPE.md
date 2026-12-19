@@ -108,6 +108,19 @@ For the MVP, reviewed manual entry or controlled upload is acceptable if automat
 
 
 
+### Source discovery for the next ingestion phase
+
+The initial source review identifies these official starting points; it does not yet establish permission for automated polling or a stable public API contract:
+
+- **Government securities and SDL reference data:** [RBI Database on Indian Economy (DBIE)](https://data.rbi.org.in/DBIE/#/dbie/home), particularly Statistics → Financial Market → Government Securities Market. RBI documents downloadable time-series data, but some published series are low-frequency and should not be mistaken for executable live offers.
+- **Government-security and corporate-bond exchange reports:** [NSE Debt All Reports](https://www.nseindia.in/all-reports-debt) publishes daily debt-segment reports, including government-security reports, corporate-bond bhavcopies, security masters, and security-wise trade data. The exact report schema, download endpoints, usage terms, and freshness behavior must be confirmed before building an automated connector.
+- **Exchange source directory:** [SEBI's Corporate Bonds curation page](https://www.sebi.gov.in/curation/corporate_bonds.html) points to NSE and BSE sources for live corporate-bond trading, daily reports, security-wise data, listed-bond information, and trade repositories.
+- **Bank FD rates:** use each bank's own current rate card and product terms as the primary source. There is no single bank-wide official FD-rate feed established in this source review.
+- **Deposit-insurance facts:** [DICGC's guide to deposit insurance](https://www.dicgc.org.in/guide-to-deposit-insurance) is the authoritative reference for insured deposit categories, limits, and aggregation rules. Store or display the rule version/date and re-check it periodically rather than relying on model memory.
+- **Corporate credit ratings:** use the named rating agency's latest rating rationale and surveillance action, plus issuer disclosures. Exchange-traded price/yield data alone does not establish that a bond meets the product's rating filter.
+
+A connector must preserve source URLs, report date, retrieval time, instrument identifiers (such as ISIN), rate/yield measure, and the original file or response hash. It must reject stale, malformed, incomplete, or withdrawn records and retain a human-review state for issuer terms and ratings. Exchange trading records are not themselves an offer to buy at that yield.
+
 ### Current implementation boundary
 
 The current implementation stores reviewed records in the `marketOpportunities` collection. An administrator enters and reviews records in the dashboard's Market Opportunity Catalogue (backed by `POST /api/admin/market-opportunities`); a record appears to users only when its verification status is `verified`, its status is `active`, its source URL is HTTPS, its effective/expiry dates are valid, and its category-specific freshness window has not elapsed. `GET /api/market-opportunities` returns only eligible current records. Creating a new version can supersede an earlier record with the same product key.
