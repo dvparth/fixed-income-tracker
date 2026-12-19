@@ -238,7 +238,7 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
       })
       const payload = await requestJson(`/api/tax-calculation?${query.toString()}`, {
         method: 'POST',
-        headers: { Accept: 'application/json' },
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify(requestBody),
       })
       setResult(payload)
