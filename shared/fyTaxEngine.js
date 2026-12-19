@@ -282,7 +282,9 @@ const buildBoundarySet = (valueDate, maturityDate, periodMonths) => {
   }
 
   let cursor = addMonths(valueDate, periodMonths)
-  while (cursor.getTime() <= maturityDate.getTime()) {
+  // Accrue from the value date up to, but not including, the maturity date.
+  // This matches the bank benchmark convention: the maturity date is the payout date, not an accrual day.
+  while (cursor.getTime() < maturityDate.getTime()) {
     boundaries.add(toYmd(cursor))
     cursor = addMonths(cursor, periodMonths)
   }
