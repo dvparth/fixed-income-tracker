@@ -105,7 +105,7 @@ function ResearchMarkdown({ content }) {
   return <div className="ai-research-markdown">{blocks}</div>
 }
 
-export default function AiResearchPanel({ ownerUserId }) {
+export default function AiResearchPanel({ ownerUserId, holderName = '' }) {
   const [question, setQuestion] = useState('')
   const [reply, setReply] = useState('')
   const [model, setModel] = useState('')
@@ -120,9 +120,10 @@ export default function AiResearchPanel({ ownerUserId }) {
     setError('')
     setReply('')
     try {
-      const query = ownerUserId
-        ? `?ownerUserId=${encodeURIComponent(ownerUserId)}`
-        : ''
+      const queryParams = new URLSearchParams()
+      if (ownerUserId) queryParams.set('ownerUserId', ownerUserId)
+      if (holderName.trim()) queryParams.set('holderName', holderName.trim())
+      const query = queryParams.toString() ? `?${queryParams.toString()}` : ''
       const response = await fetch(`/api/ai/investment-research${query}`, {
         method: 'POST',
         credentials: 'include',
