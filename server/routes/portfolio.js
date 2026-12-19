@@ -424,7 +424,7 @@ export const registerPortfolioRoutes = (app, dependencies) => {
   }).strict();
 
   const taxCalculationQuerySchema = taxQuerySchema.extend({
-    fy: z.string().regex(/^\\d{4}-\\d{2}$/).refine((value) => {
+    fy: z.string().regex(/^\d{4}-\d{2}$/).refine((value) => {
       const [start, end] = value.split('-').map(Number);
       return Number.isInteger(start) && Number.isInteger(end) && end === (start + 1) % 100;
     }, 'Financial year must be in YYYY-YY format with consecutive years.'),
