@@ -96,6 +96,31 @@ const buildInstitutionSummaries = (investmentBreakdown = []) => {
   )
 }
 
+const buildBankAccruedSummary = (ownerSummaries = []) => {
+  const bankMap = new Map()
+
+  ownerSummaries.forEach((ownerSummary) => {
+    ;(ownerSummary.investmentBreakdown || []).forEach((investment) => {
+      const bankName = String(investment.institutionName || 'Institution not set').trim() || 'Institution not set'
+      const current = bankMap.get(bankName) || {
+        institutionName: bankName,
+        investmentCount: 0,
+        totalEstimatedInterestAccrued: 0,
+        totalEstimatedInterestPaid: 0,
+      }
+
+      current.investmentCount += 1
+      current.totalEstimatedInterestAccrued += Number(investment.estimatedInterestAccrued || 0)
+      current.totalEstimatedInterestPaid += Number(investment.estimatedInterestPaid || 0)
+      bankMap.set(bankName, current)
+    })
+  })
+
+  return Array.from(bankMap.values()).sort(
+    (left, right) => right.totalEstimatedInterestAccrued - left.totalEstimatedInterestAccrued,
+  )
+}
+
 const buildInvestmentGroups = (investmentBreakdown = []) => {
   const groupMap = new Map()
 
@@ -251,6 +276,11 @@ export default function FyTaxView({
     [visibleOwnerSummaries],
   )
 
+  const bankAccruedSummary = useMemo(
+    () => buildBankAccruedSummary(visibleOwnerSummaries),
+    [visibleOwnerSummaries],
+  )
+
   const topContributors = useMemo(
     () => buildTopContributors(visibleOwnerSummaries),
     [visibleOwnerSummaries],
@@ -375,6 +405,46 @@ export default function FyTaxView({
                 </button>
               </div>
             ) : null}
+          </div>
+        </section>
+      ) : null}
+
+      {bankAccruedSummary.length > 0 ? (
+        <section className="tax-owner-table-panel tax-bank-accrual-panel">
+          <div className="section-head section-head-split">
+            <div>
+              <h3>Diagnostic: FY accrued interest by bank</h3>
+              <p>Sum of investment-level accrued interest for FY {selectedFinancialYear}, grouped by institution. Paid interest is shown separately for reconciliation.</p>
+            </div>
+          </div>
+          <div className="tax-institution-list">
+            {bankAccruedSummary.map((bank) => {
+              const share = totalTaxableInterest > 0
+                ? (bank.totalEstimatedInterestAccrued / totalTaxableInterest) * 100
+                : 0
+
+              return (
+                <article key={bank.institutionName} className="tax-institution-card">
+                  <div className="tax-institution-summary-btn">
+                    <div>
+                      <strong>{bank.institutionName}</strong>
+                      <p>{bank.investmentCount} investment{bank.investmentCount === 1 ? '' : 's'} • {formatContributionPercent(bank.totalEstimatedInterestAccrued, totalTaxableInterest)} of total</p>
+                    </div>
+                    <div className="tax-institution-summary-metrics">
+                      <strong>{formatCurrency(bank.totalEstimatedInterestAccrued)}</strong>
+                      <small>FY accrued</small>
+                      <small>Paid: {formatCurrency(bank.totalEstimatedInterestPaid)}</small>
+                    </div>
+                  </div>
+                  <div className="tax-contribution-bar-track" aria-hidden="true">
+                    <span
+                      className="tax-contribution-bar-fill"
+                      style={{ width: `${Math.max(Math.min(share, 100), share > 0 ? 1 : 0)}%` }}
+                    />
+                  </div>
+                </article>
+              )
+            })}
           </div>
         </section>
       ) : null}
