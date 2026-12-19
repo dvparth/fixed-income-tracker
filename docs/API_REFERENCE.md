@@ -124,3 +124,8 @@ The import sheet and required columns are defined in `shared/investmentImport.js
 | `422` | Confirmed import requested with row validation errors |
 | `429` | Route-class rate limit exceeded |
 | `500` | Unexpected server error; response is generic and includes a request ID |
+
+
+### Senior Citizens' Savings Scheme (SCSS) interest model
+
+Investments whose instrument type is SCSS / Senior Citizens Savings Scheme use a dedicated calendar-quarter calculation. Interest is simple (no compounding of unclaimed quarterly interest), prorated for a partial quarter using actual days in that calendar quarter, and rounded to the nearest rupee per quarterly period. Accrued interest is attributed to the quarter-end financial year. Cash interest is attributed to the financial year of the scheduled first weekday after quarter-end; the model adjusts for weekends but does not have an Indian bank/post-office holiday calendar, so actual credit dates may differ on public holidays. For a maturity-period stub, the model attributes payment to the maturity date. Premature-closure penalties and scheme-rate adjustments after maturity are not calculated; use actual account statements for those cases.
