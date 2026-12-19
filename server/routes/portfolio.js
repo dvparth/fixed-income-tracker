@@ -373,7 +373,7 @@ export const registerPortfolioRoutes = (app, dependencies) => {
   const taxCalculationBodySchema = z.object({
     age: z.number().int().min(0).max(120),
     residentialStatus: z.literal('resident'),
-    accountingBasis: z.enum(['accrual', 'cash']).default('accrual'),
+    accountingBasis: z.enum(['accrual', 'cash']),
     regime: z.enum(['new', 'old', 'both']).default('both'),
     income: z.object({
       salary: z.number().min(0).optional(),
@@ -482,7 +482,7 @@ export const registerPortfolioRoutes = (app, dependencies) => {
         return;
       }
 
-      const accountingBasis = request.body.accountingBasis || 'accrual';
+      const accountingBasis = request.body.accountingBasis;
       const depositInterestAmount = Number(
         accountingBasis === 'cash'
           ? ownerSummary.totalEstimatedInterestPaid || 0
