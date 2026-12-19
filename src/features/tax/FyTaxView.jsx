@@ -381,6 +381,7 @@ export default function FyTaxView({
 
       {selectedOwnerName ? (
         <IncomeTaxCalculator
+          key={`${selectedOwnerName}::${selectedFinancialYear}`}
           ownerName={selectedOwnerName}
           selectedFinancialYear={selectedFinancialYear}
         />
