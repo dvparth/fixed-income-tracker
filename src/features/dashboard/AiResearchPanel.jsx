@@ -91,7 +91,7 @@ function ResearchMarkdown({ content }) {
     while (
       index < lines.length &&
       lines[index].trim() &&
-      !/^#{1,3}\s+/.test(lines[index].trim()) &&
+      !/^#{1,6}\s+/.test(lines[index].trim()) &&
       !/^[-*]\s+/.test(lines[index].trim()) &&
       !/^\d+[.)]\s+/.test(lines[index].trim()) &&
       !(isTableRow(lines[index].trim()) && index + 1 < lines.length && isTableDivider(lines[index + 1].trim()))
