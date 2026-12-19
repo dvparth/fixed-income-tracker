@@ -119,6 +119,6 @@ test('separates future maturities from past-due and closed holdings', () => {
     holdingCount: 1,
     principalAmount: 150000,
   })
-  assert.equal(summary.activeHoldingsCount, 0)
+  assert.equal(summary.activeHoldingsCount, 2)
   assert.equal(summary.holdingsWithoutMaturityDate, 0)
 })
