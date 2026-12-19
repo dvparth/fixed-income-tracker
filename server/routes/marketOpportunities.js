@@ -25,6 +25,7 @@ export const registerMarketOpportunityRoutes = (app, dependencies) => {
     productName: z.string().trim().min(2).max(160),
     instrumentType: z.string().trim().max(80).optional().default(''),
     rateType: z.enum(['published_rate', 'coupon_rate', 'yield_to_maturity', 'discount_yield']),
+    availabilityType: z.enum(['offer', 'market_observation', 'reference_yield']),
     annualRatePercent: z.coerce.number().min(0).max(100),
     tenureMonths: z.coerce.number().min(0).max(1200).optional().nullable(),
     maturityDate: optionalDate(z),
