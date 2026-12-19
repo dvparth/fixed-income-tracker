@@ -354,7 +354,7 @@ const routeDependencies = {
 
 registerSystemRoutes(app, routeDependencies)
 
-registerAiRoutes(app, routeDependencies)
+registerAiRoutes(app, { ...routeDependencies, rateLimit, ipKeyGenerator })
 
 registerAuthRoutes(app, routeDependencies)
 
