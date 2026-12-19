@@ -242,6 +242,7 @@ export default function AiResearchPanel({ ownerUserId, holderName = '' }) {
               <p>No fresh, verified market offers are currently available. YieldFlow will not substitute AI-generated rates or stale offers.</p>
             )}
           </section>
+          </section>
         </>
       ) : null}
     </article>
