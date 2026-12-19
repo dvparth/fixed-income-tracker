@@ -69,6 +69,41 @@ test('SCSS rounds each simple-interest calendar-quarter payment to the nearest r
   )
 })
 
+test('SCSS diagnostic exposes quarter calculations and recognizes the SCSS instrument label', () => {
+  const breakdown = estimateInvestmentTaxView(
+    {
+      principal: 1500000,
+      annualRate: 0.074,
+      valueDate: '2025-08-03',
+      maturityDate: '2030-08-03',
+      investmentType: 'SCSS',
+      institutionName: 'Test Post Office',
+    },
+    parseFinancialYearLabel('2025-26'),
+    {
+      ownerId: 'owner-1',
+      ownerName: 'Owner',
+      ownerType: 'Individual',
+      ownerTaxSlab: 0.3,
+      hasConfiguredTaxProfile: true,
+    },
+  )
+
+  assert.equal(breakdown.appliedRule, 'SCSS_CALENDAR_QUARTER_SIMPLE')
+  assert.equal(breakdown.calculationDiagnostic.detectedAsScss, true)
+  assert.equal(breakdown.calculationDiagnostic.sourceInstrumentType, 'SCSS')
+  assert.equal(breakdown.calculationDiagnostic.annualRatePercent, 7.4)
+  assert.equal(breakdown.calculationDiagnostic.valueDate, '2025-08-03')
+  assert.equal(breakdown.calculationDiagnostic.maturityDate, '2030-08-03')
+
+  const selectedFYQuarters = breakdown.calculationDiagnostic.quarterBreakdown.filter(
+    (quarter) => quarter.accrualFinancialYear === '2025-26',
+  )
+  assert.equal(selectedFYQuarters.length, 3)
+  assert.ok(selectedFYQuarters.every((quarter) => quarter.roundedQuarterInterest === 27750))
+  assert.equal(breakdown.estimatedTaxableInterest, 83250)
+})
+
 test('Simple + At maturity compounds for row-19 style case', () => {
   const breakdown = estimateInvestmentTaxView(
     {
