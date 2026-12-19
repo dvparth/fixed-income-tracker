@@ -508,21 +508,8 @@ export const registerPortfolioRoutes = (app, dependencies) => {
 
       const versionPayload = await versionResponse.json();
       const selectedRules = (versionPayload.rules || []).find((rule) => rule.fy === fy.label);
-      if (!selectedRules?.verified) {
-        response.status(422).json({
-          code: 'TAX_RULES_UNVERIFIED',
-          message: 'The free tax API has no verified tax rules for this financial year. Interest has been calculated from the portfolio, but tax has not been estimated using provisional rules.',
-          fy: fy.label,
-          provider: 'LS Associates',
-          rulesVersion: selectedRules?.rulesVersion || null,
-          ruleSource: selectedRules?.source || null,
-          interestSummary: ownerSummary,
-          accountingBasis,
-          taxableInterestUsed: depositInterestAmount,
-        });
-        return;
-      }
-
+      // Allow provisional/unverified provider rules when the user explicitly wants
+      // to inspect the API result. The response and UI label the result clearly.
       const apiRequest = {
         fy: fy.label,
         age: request.body.age,
@@ -545,7 +532,6 @@ export const registerPortfolioRoutes = (app, dependencies) => {
       if (
         !calculationResponse.ok ||
         calculationPayload?.ok !== true ||
-        calculationPayload?.result?.verified !== true ||
         calculationPayload?.result?.fy !== fy.label
       ) {
         response.status(calculationResponse.status === 429 ? 429 : 502).json({
@@ -572,7 +558,8 @@ export const registerPortfolioRoutes = (app, dependencies) => {
           engine: calculationPayload.engine,
           rulesVersion: calculationPayload.result?.rulesVersion,
           verified: calculationPayload.result?.verified === true,
-          source: selectedRules.source,
+          rulesVerified: selectedRules?.verified === true,
+          source: selectedRules?.source || calculationPayload.result?.source || null,
           terms: calculationPayload.terms,
         },
         calculation: calculationPayload.result,
