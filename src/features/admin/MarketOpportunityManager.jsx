@@ -7,6 +7,7 @@ const emptyForm = {
   productName: '',
   instrumentType: '',
   rateType: 'published_rate',
+  availabilityType: 'offer',
   annualRatePercent: '',
   tenureMonths: '',
   maturityDate: '',
@@ -168,6 +169,14 @@ export default function MarketOpportunityManager() {
               {rateTypes.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
             </select>
           </label>
+          <label className="market-admin-field">
+            <span>Availability classification</span>
+            <select value={form.availabilityType} onChange={(event) => updateField('availabilityType', event.target.value)}>
+              <option value="offer">Published offer / primary issuance</option>
+              <option value="market_observation">Observed market trade</option>
+              <option value="reference_yield">Reference yield / benchmark</option>
+            </select>
+          </label>
           <Field label="Annual rate / yield (%)" name="annualRatePercent" type="number" step="0.001" value={form.annualRatePercent} onChange={updateField} required />
           <Field label="Tenure (months)" name="tenureMonths" type="number" step="1" value={form.tenureMonths} onChange={updateField} />
           <Field label="Maturity date" name="maturityDate" type="date" value={form.maturityDate} onChange={updateField} />
@@ -234,7 +243,7 @@ export default function MarketOpportunityManager() {
             </div>
             <div>
               <strong>{Number(record.annualRatePercent).toFixed(2)}%</strong>
-              <span>{record.verificationStatus} · {record.status}</span>
+              <span>{record.verificationStatus} · {record.availabilityType} · {record.status}</span>
             </div>
             <a href={record.sourceUrl} target="_blank" rel="noreferrer">Source</a>
           </div>
