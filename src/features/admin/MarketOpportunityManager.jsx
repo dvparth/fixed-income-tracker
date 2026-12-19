@@ -67,6 +67,7 @@ export default function MarketOpportunityManager() {
 
   useEffect(() => {
     let ignore = false
+    setIsLoading(true)
     fetch('/api/admin/market-opportunities', { credentials: 'include', headers: { Accept: 'application/json' } })
       .then(async (response) => {
         const result = await response.json().catch(() => ({}))
@@ -75,6 +76,9 @@ export default function MarketOpportunityManager() {
       })
       .catch((requestError) => {
         if (!ignore) setError(requestError.message || 'Market catalogue could not be loaded.')
+      })
+      .finally(() => {
+        if (!ignore) setIsLoading(false)
       })
     return () => {
       ignore = true
