@@ -495,7 +495,9 @@ const buildDailyAccrualTimeline = (investment, selectedFinancialYear = null) => 
     cursor = nextDay
   }
 
-  if (accumulatedInterestSinceLastPayout > 0 && payoutFrequency === 'CUMULATIVE') {
+  // Any final stub period is settled at maturity, including periodic-payout
+  // deposits that mature between scheduled payout dates.
+  if (accumulatedInterestSinceLastPayout > 0) {
     addToFinancialYearMap(
       financialYearMap,
       getFinancialYearLabelFromDate(maturityDate),
