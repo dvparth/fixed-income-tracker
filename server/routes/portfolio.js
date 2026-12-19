@@ -384,6 +384,20 @@ export const registerPortfolioRoutes = (app, dependencies) => {
       employerNps: z.number().min(0).optional(),
       basicSalary: z.number().min(0).optional(),
       professionalTax: z.number().min(0).optional(),
+      houseProperty: z.object({
+        selfOccupiedInterest: z.number().min(0).optional(),
+        letOut: z.object({
+          annualRent: z.number().min(0),
+          municipalTaxes: z.number().min(0).optional(),
+          interest: z.number().min(0).optional(),
+        }).strict().optional(),
+      }).strict().optional(),
+      capitalGains: z.object({
+        stcgEquity: z.number().min(0).optional(),
+        ltcgEquity: z.number().min(0).optional(),
+        ltcgOther: z.number().min(0).optional(),
+        stcgOther: z.number().min(0).optional(),
+      }).strict().optional(),
     }).strict().default({}),
     deductions: z.object({
       sec80C: z.number().min(0).optional(),
