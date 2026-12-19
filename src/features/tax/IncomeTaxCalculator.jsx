@@ -201,7 +201,7 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
       deductions: {
         ...Object.fromEntries(
           Object.entries(deductions)
-            .filter(([key]) => key !== 'sec80D')
+            .filter(([key]) => key !== 'sec80D' && key !== 'sec80DParentsSenior' && key !== 'sec80DParents')
             .map(([key, value]) => [key, amount(value)]),
         ),
         sec80D: {
