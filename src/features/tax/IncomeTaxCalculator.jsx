@@ -73,7 +73,7 @@ const RegimeResult = ({ title, result, actualTds, advanceTax }) => {
 export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }) {
   const [age, setAge] = useState('')
   const [residentialStatus, setResidentialStatus] = useState('resident')
-  const [accountingBasis, setAccountingBasis] = useState('accrual')
+  const [accountingBasis, setAccountingBasis] = useState('')
   const [regime, setRegime] = useState('both')
   const [income, setIncome] = useState({
     salary: '',
@@ -147,6 +147,10 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
     }
     if (age === '' || !Number.isInteger(Number(age)) || Number(age) < 0 || Number(age) > 120) {
       setError({ message: 'Enter the taxpayer age for the selected financial year.' })
+      return
+    }
+    if (!accountingBasis) {
+      setError({ message: 'Choose the cash or accrual method regularly followed for this income.' })
       return
     }
     if (residentialStatus !== 'resident') {
@@ -286,7 +290,8 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
           </label>
           <label className="field tax-api-field">
             <span>Interest recognition basis</span>
-            <select value={accountingBasis} onChange={(event) => setAccountingBasis(event.target.value)}>
+            <select required value={accountingBasis} onChange={(event) => setAccountingBasis(event.target.value)}>
+              <option value="">Choose accounting basis</option>
               <option value="accrual">Accrual basis</option>
               <option value="cash">Cash / receipt basis</option>
             </select>
