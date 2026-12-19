@@ -1,3 +1,5 @@
+import { buildCurrentMarketOpportunitySet } from '../services/marketResearch.js'
+
 const AI_REQUEST_TIMEOUT_MS = 25_000
 const AI_HEALTH_TIMEOUT_MS = 3_000
 const MAX_MATURITY_BUCKETS = 18
@@ -98,11 +100,6 @@ export const buildResearchPortfolioSummary = (deposits, asOf = new Date()) => {
       : null
     const isPastMaturity = !isClosed && maturityDay !== null && maturityDay < asOfDay
 
-    const instrument = instrumentTotals.get(instrumentType) || { count: 0, principalAmount: 0 }
-    instrument.count += 1
-    instrument.principalAmount += principalAmount
-    instrumentTotals.set(instrumentType, instrument)
-
     if (!isClosed && maturityDate && !isPastMaturity) {
       const month = maturityDate.toISOString().slice(0, 7)
       const maturity = maturityTotals.get(month) || { count: 0, principalAmount: 0 }
@@ -120,11 +117,20 @@ export const buildResearchPortfolioSummary = (deposits, asOf = new Date()) => {
     }
   })
 
-  const totalPrincipalAmount = normalizedHoldings.reduce((sum, item) => sum + item.principalAmount, 0)
-  const weightedRateNumerator = normalizedHoldings.reduce(
+  const closedHoldings = normalizedHoldings.filter((item) => item.isClosed)
+  const pastMaturityHoldings = normalizedHoldings.filter((item) => item.isPastMaturity)
+  const activeHoldings = normalizedHoldings.filter((item) => !item.isClosed)
+  activeHoldings.forEach((item) => {
+    const instrument = instrumentTotals.get(item.instrumentType) || { count: 0, principalAmount: 0 }
+    instrument.count += 1
+    instrument.principalAmount += item.principalAmount
+    instrumentTotals.set(item.instrumentType, instrument)
+  })
+  const totalPrincipalAmount = activeHoldings.reduce((sum, item) => sum + item.principalAmount, 0)
+  const weightedRateNumerator = activeHoldings.reduce(
     (sum, item) => sum + item.principalAmount * item.annualInterestRatePercent, 0,
   )
-  const rates = normalizedHoldings.map((item) => item.annualInterestRatePercent).filter((rate) => rate > 0)
+  const rates = activeHoldings.map((item) => item.annualInterestRatePercent).filter((rate) => rate > 0)
   const instrumentBreakdown = [...instrumentTotals.entries()]
     .map(([instrumentType, totals]) => ({
       instrumentType, holdingCount: totals.count, principalAmount: roundCurrency(totals.principalAmount),
@@ -155,10 +161,7 @@ export const buildResearchPortfolioSummary = (deposits, asOf = new Date()) => {
     })
   }
 
-  const closedHoldings = normalizedHoldings.filter((item) => item.isClosed)
-  const pastMaturityHoldings = normalizedHoldings.filter((item) => item.isPastMaturity)
-  const activeHoldings = normalizedHoldings.filter((item) => !item.isClosed)
-  const topHoldings = [...normalizedHoldings]
+  const topHoldings = [...activeHoldings]
     .sort((a, b) => b.principalAmount - a.principalAmount)
     .slice(0, MAX_TOP_HOLDINGS)
     .map(({ instrumentType, principalAmount, annualInterestRatePercent, maturityMonth, status, payoutMode, tdsPercent }) => ({
@@ -169,7 +172,8 @@ export const buildResearchPortfolioSummary = (deposits, asOf = new Date()) => {
   return {
     asOfDate,
     currency: 'INR',
-    recordsAnalyzed: normalizedHoldings.length,
+    recordsAnalyzed: activeHoldings.length,
+    historicalRecordsAnalyzed: closedHoldings.length,
     totalPrincipalAmount: roundCurrency(totalPrincipalAmount),
     weightedAverageAnnualInterestRatePercent: totalPrincipalAmount > 0
       ? Math.round((weightedRateNumerator / totalPrincipalAmount) * 100) / 100
@@ -198,7 +202,7 @@ export const buildResearchPortfolioSummary = (deposits, asOf = new Date()) => {
 }
 
 export const registerAiRoutes = (app, dependencies) => {
-  const { Deposit, requireAuth, resolvePortfolioContext, validateRequest, rateLimit, ipKeyGenerator, z } = dependencies
+  const { Deposit, MarketOpportunity, requireAuth, resolvePortfolioContext, validateRequest, rateLimit, ipKeyGenerator, z } = dependencies
   const config = getAiPlatformConfig()
   const aiRateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -274,7 +278,16 @@ export const registerAiRoutes = (app, dependencies) => {
           response.status(400).json({ message: 'No investments match the requested research scope.' })
           return
         }
+        if (request.portfolioContext.ownerUserId !== request.sessionUser.id) {
+          response.status(403).json({ message: 'AI research is available only to the portfolio owner until explicit shared-portfolio consent is supported.' })
+          return
+        }
+
         const portfolioSummary = buildResearchPortfolioSummary(scopedDeposits)
+        const marketRecords = MarketOpportunity
+          ? await MarketOpportunity.find({ status: 'active' }).limit(500).lean()
+          : []
+        const marketOpportunitySet = buildCurrentMarketOpportunitySet(marketRecords)
         const isTaxQuestion = /\b(tax|taxable|taxation|income tax|tax liability|tds|advance tax)\b/i.test(question)
         const systemPrompt = [
           'You are YieldFlow’s senior Indian fixed-income MARKET ANALYST with strong Indian personal-tax domain knowledge. Be precise, neutral, evidence-led, and explicit about calculation assumptions.',
@@ -286,15 +299,17 @@ export const registerAiRoutes = (app, dependencies) => {
           'Do not issue guaranteed-return claims or personalized buy/sell orders. Flag missing data rather than filling gaps. Never request or infer account numbers, holder identity, or confidential details.',
           isTaxQuestion
             ? 'TAX QUESTION OUTPUT CONTRACT: answer only the tax question. Use exactly these headings: ## FY 2026-27 tax estimate; ## What can be estimated from this portfolio; ## Missing inputs for a reliable calculation; ## Next step. State the FY period as 1 April 2026 to 31 March 2027. Start with a direct conclusion on whether a rupee tax liability can be calculated from the supplied fields. The field illustrativeAnnualizedInterestPotential is strictly an illustrative full-year run-rate based on principal and stated annual rates; label it exactly as illustrative annualized interest potential, never as expected FY interest, FY taxable interest, or an income forecast. State its assumption that all included principal earns its stated rate for a full year. Do not use this figure to calculate or imply taxable income, tax payable, or a tax range. Without instrument-level FY-specific accrued/received interest data and relevant tax inputs, explicitly state that no rupee tax liability can be estimated. Show only calculations supported by supplied data. Explain that annualized interest potential is not the same as FY taxable interest. Explain that tax payable also needs the applicable tax regime/slab, other income, deductions, and actual rupee TDS amounts. Never infer TDS credits from a percentage. Keep under 220 words, use short bullets, and do not include generic portfolio commentary.'
-            : 'GENERAL RESEARCH OUTPUT CONTRACT: return Markdown with exactly these headings: ## Executive view; ## Key observations; ## Risks and caveats; ## What to verify next. Keep under 220 words, use concise bullets, and avoid generic filler.',
+            : 'GENERAL MARKET RESEARCH OUTPUT CONTRACT: return Markdown with exactly these headings: ## Market snapshot; ## Opportunities to investigate; ## Fit with your portfolio; ## Risks and verification. Analyse only the verified market opportunity records supplied in the user message. Do not invent or supplement rates, yields, issuers, ratings, maturity dates, eligibility, liquidity, availability, or source URLs from model memory. A coupon, published FD rate, discount yield, and yield to maturity are different measures and must not be compared as if equivalent. Do not rank products solely by headline rate or label any product universally best. Explain why each supplied record may be worth investigating, the material risks, and what the user must verify with the issuer. If no fresh verified records are supplied, state clearly that no current opportunities can be ranked from YieldFlow\'s verified dataset and do not fabricate examples. Keep under 300 words, use concise bullets, and avoid generic portfolio filler.',
         ].join(' ')
         const userPrompt = [
           question ? `Investor instruction (follow all scope constraints exactly): ${question}` : 'Review the permitted fixed-income portfolio scope as a market analyst.',
-          'Permitted portfolio summary (INR; excluded holdings are not present):',
+          'Permitted portfolio summary (INR; closed holdings are excluded from current exposure totals):',
           JSON.stringify(portfolioSummary),
+          'Verified market opportunity dataset (only records passing category-specific freshness, effective-date, HTTPS provenance, verification, and active-status checks may be discussed):',
+          JSON.stringify(marketOpportunitySet),
           isTaxQuestion
             ? 'Tax calculation guardrails: this summary contains principal and stated annual interest rates, but not actual FY interest accrued/received by date, investment start dates, interest payout records, rupee TDS deducted, tax regime, slab, other income, or deductions. Do not fabricate a tax amount. Explain why principal and rates do not establish FY taxable interest. Do not turn tdsPercent into a rupee credit.'
-            : 'Follow the output contract exactly. If the supplied data cannot support a requested conclusion, say so briefly rather than filling gaps.',
+            : 'Follow the market research output contract exactly. The supplied opportunity records are the complete verified dataset for this request, not a sample to extrapolate from. If the dataset is empty, do not name or estimate any specific product or rate. Mention that corporate credit ratings are opinions and do not eliminate default or liquidity risk. Bank deposit insurance limits and eligibility must be verified from the official insurer source; do not imply unlimited protection.',
         ].join('\\n\\n')
 
         const aiResponse = await fetchWithTimeout(
@@ -335,7 +350,10 @@ export const registerAiRoutes = (app, dependencies) => {
           provider: result.provider || 'groq',
           model: result.model || '',
           generatedAt: new Date().toISOString(),
-          marketDataStatus: 'live_market_data_not_connected',
+          marketDataStatus: marketOpportunitySet.status,
+          marketDataAsOf: marketOpportunitySet.asOf,
+          marketOpportunities: marketOpportunitySet.opportunities,
+          marketOpportunityExcludedCount: marketOpportunitySet.excludedCount,
         })
       } catch (error) {
         const timedOut = error?.name === 'AbortError'
