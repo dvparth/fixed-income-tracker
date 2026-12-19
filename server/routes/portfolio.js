@@ -373,6 +373,7 @@ export const registerPortfolioRoutes = (app, dependencies) => {
   const taxCalculationBodySchema = z.object({
     age: z.number().int().min(0).max(120),
     residentialStatus: z.literal('resident'),
+    accountingBasis: z.enum(['accrual', 'cash']).default('accrual'),
     regime: z.enum(['new', 'old', 'both']).default('both'),
     income: z.object({
       salary: z.number().min(0).optional(),
@@ -481,6 +482,13 @@ export const registerPortfolioRoutes = (app, dependencies) => {
         return;
       }
 
+      const accountingBasis = request.body.accountingBasis || 'accrual';
+      const depositInterestAmount = Number(
+        accountingBasis === 'cash'
+          ? ownerSummary.totalEstimatedInterestPaid || 0
+          : ownerSummary.totalEstimatedInterestAccrued || 0,
+      );
+
       const providerBaseUrl = 'https://ca.lsync.io/api/public/calc';
       const versionResponse = await fetch(`${providerBaseUrl}/version`, {
         headers: { Accept: 'application/json' },
@@ -492,6 +500,8 @@ export const registerPortfolioRoutes = (app, dependencies) => {
           message: 'The free tax calculation API could not verify its current rule versions.',
           fy: fy.label,
           interestSummary: ownerSummary,
+          accountingBasis,
+          taxableInterestUsed: depositInterestAmount,
         });
         return;
       }
@@ -507,6 +517,8 @@ export const registerPortfolioRoutes = (app, dependencies) => {
           rulesVersion: selectedRules?.rulesVersion || null,
           ruleSource: selectedRules?.source || null,
           interestSummary: ownerSummary,
+          accountingBasis,
+          taxableInterestUsed: depositInterestAmount,
         });
         return;
       }
@@ -517,7 +529,7 @@ export const registerPortfolioRoutes = (app, dependencies) => {
         regime: request.body.regime,
         income: {
           ...request.body.income,
-          depositInterest: Number(ownerSummary.totalEstimatedTaxableInterest || 0),
+          depositInterest: depositInterestAmount,
         },
         deductions: request.body.deductions,
         ...(request.body.hra ? { hra: request.body.hra } : {}),
@@ -543,6 +555,8 @@ export const registerPortfolioRoutes = (app, dependencies) => {
           message: calculationPayload?.error || 'The free tax calculation API did not return a valid result.',
           fy: fy.label,
           interestSummary: ownerSummary,
+          accountingBasis,
+          taxableInterestUsed: depositInterestAmount,
         });
         return;
       }
@@ -551,6 +565,8 @@ export const registerPortfolioRoutes = (app, dependencies) => {
         fy: fy.label,
         ownerName: ownerSummary.ownerName,
         interestSummary: ownerSummary,
+        accountingBasis,
+        taxableInterestUsed: depositInterestAmount,
         provider: {
           name: 'LS Associates',
           engine: calculationPayload.engine,
@@ -560,7 +576,7 @@ export const registerPortfolioRoutes = (app, dependencies) => {
           terms: calculationPayload.terms,
         },
         calculation: calculationPayload.result,
-        taxBasis: 'Gross tax before TDS/TCS/advance-tax credits; no rupee TDS credit is inferred from a TDS percentage.',
+        taxBasis: `${accountingBasis === 'cash' ? 'Cash / receipt basis' : 'Accrual basis'} for investment interest; gross tax before TDS/TCS/advance-tax credits. No rupee TDS credit is inferred from a TDS percentage.`,
         privacy: {
           sentToProvider: [
             'financial year',
