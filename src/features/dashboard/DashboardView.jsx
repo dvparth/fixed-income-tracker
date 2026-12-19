@@ -58,7 +58,7 @@ export default function DashboardView({
   return (
     <section className="dashboard-layout view-stage">
       <div className="stack">
-        {canRunAiResearch ? <AiResearchPanel ownerUserId={aiResearchOwnerUserId} /> : null}
+        {canRunAiResearch ? <AiResearchPanel ownerUserId={aiResearchOwnerUserId} holderName={selectedDashboardOwner} /> : null}
         <article className="panel">
           <div className="section-head">
             <div>
