@@ -58,9 +58,19 @@ export const applyResearchScope = (deposits, question = '') => {
   return excludesClosed ? deposits.filter((deposit) => !isClosedResearchInvestment(deposit)) : deposits
 }
 
+export const normalizeResearchMarkdown = (reply) => String(reply || '')
+  .replace(/\\r\\n?/g, '\\n')
+  // Models sometimes emit an entire Markdown response as one paragraph.
+  // Restore block boundaries so the client renderer can display headings and lists.
+  .replace(/[ \\t]+(?=\\#{1,6}\\s)/g, '\\n\\n')
+  .replace(/[ \\t]+- (?=(?:\\*\\*|[A-Z0-9]))/g, '\\n- ')
+  .replace(/\\n{3,}/g, '\\n\\n')
+  .trim()
+
 export const containResearchReply = (reply, maxWords = 350) => {
-  const words = String(reply || '').trim().split(/\s+/).filter(Boolean)
-  return words.length > maxWords ? `${words.slice(0, maxWords).join(' ')} …` : words.join(' ')
+  const normalized = normalizeResearchMarkdown(reply)
+  const words = normalized.split(/\\s+/).filter(Boolean)
+  return words.length > maxWords ? `${words.slice(0, maxWords).join(' ')} …` : normalized
 }
 
 export const buildResearchPortfolioSummary = (deposits, asOf = new Date()) => {
