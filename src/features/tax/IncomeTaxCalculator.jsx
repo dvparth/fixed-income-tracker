@@ -396,7 +396,7 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
           <div className="section-head">
             <div>
               <h4>Portfolio interest included</h4>
-              <p>{result.accountingBasis === 'cash' ? 'Interest actually paid / received in the selected FY.' : 'Interest accrued in the selected FY, including cumulative deposits maturing later.'} Closed investments are included where relevant.
+              <p>{result.accountingBasis === 'cash' ? 'Interest actually paid / received in the selected FY.' : 'Interest accrued in the selected FY, including cumulative deposits maturing later.'} Closed investments are included where relevant.</p>
             </div>
             <strong>{currency(
               result.taxableInterestUsed ??
