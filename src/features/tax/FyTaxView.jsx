@@ -215,6 +215,60 @@ const buildTopContributors = (ownerSummariesWithInstitutions = []) => {
 
 const toDomId = (value) => String(value || '').replace(/[^a-z0-9_-]+/gi, '-')
 
+
+function ScssCalculationDiagnostic({ diagnostic, selectedFinancialYear, formatCurrency }) {
+  if (!diagnostic?.detectedAsScss) return null
+
+  const selectedQuarters = (diagnostic.quarterBreakdown || []).filter(
+    (quarter) => quarter.accrualFinancialYear === selectedFinancialYear,
+  )
+
+  return (
+    <section className="tax-scss-diagnostic">
+      <strong>SCSS calculation diagnostic</strong>
+      <p>
+        Detected as SCSS: {diagnostic.detectedAsScss ? 'Yes' : 'No'} • Source type: {diagnostic.sourceInstrumentType || 'Not set'}
+      </p>
+      <p>
+        Method: {diagnostic.method} • Principal: {formatCurrency(diagnostic.principal)} • Rate: {diagnostic.annualRatePercent}%
+      </p>
+      <p>
+        Dates: {diagnostic.valueDate} to {diagnostic.maturityDate} • {diagnostic.rounding}
+      </p>
+      <div className="tax-scss-diagnostic-table-wrap">
+        <table className="tax-scss-diagnostic-table">
+          <thead>
+            <tr>
+              <th>Accrual period</th>
+              <th>Days</th>
+              <th>Full quarter</th>
+              <th>Prorated</th>
+              <th>Rounded</th>
+              <th>Accrual FY</th>
+              <th>Payment date / FY</th>
+            </tr>
+          </thead>
+          <tbody>
+            {selectedQuarters.length ? selectedQuarters.map((quarter) => (
+              <tr key={quarter.quarterStart}>
+                <td>{quarter.accrualStart} – {quarter.accrualEnd}</td>
+                <td>{quarter.daysAccrued}/{quarter.daysInQuarter}</td>
+                <td>{formatCurrency(quarter.fullQuarterInterest)}</td>
+                <td>{formatCurrency(quarter.proratedInterest)}</td>
+                <td>{formatCurrency(quarter.roundedQuarterInterest)}</td>
+                <td>{quarter.accrualFinancialYear}</td>
+                <td>{quarter.paymentDate} ({quarter.paymentFinancialYear})</td>
+              </tr>
+            )) : (
+              <tr><td colSpan="7">No SCSS quarter accrual was assigned to FY {selectedFinancialYear}.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
 export default function FyTaxView({
   summary,
   selectedFinancialYear,
@@ -650,7 +704,12 @@ export default function FyTaxView({
                                           <p><span>FY accrued interest</span><strong>{formatCurrency(investment.estimatedTaxableInterest)}</strong></p>
                                           <p><span>Calculation frequency</span><strong>{investment.calculationFrequency || getCalculationFrequencyFromAppliedRule(investment.appliedRule) || 'QUARTERLY'}</strong></p>
                                           <p><span>Interest payout</span><strong>{formatPayoutFrequencyLabel(investment.payoutFrequency || getPayoutFrequencyFromAppliedRule(investment.appliedRule))}</strong></p>
-                                        </div>
+                                          </div>
+                                          <ScssCalculationDiagnostic
+                                            diagnostic={investment.calculationDiagnostic}
+                                            selectedFinancialYear={selectedFinancialYear}
+                                            formatCurrency={formatCurrency}
+                                          />
                                       </article>
                                     ))}
                                   </div>
@@ -775,6 +834,11 @@ export default function FyTaxView({
                                                   <p><span>Calculation frequency</span><strong>{investment.calculationFrequency || getCalculationFrequencyFromAppliedRule(investment.appliedRule) || 'QUARTERLY'}</strong></p>
                                                   <p><span>Interest payout</span><strong>{formatPayoutFrequencyLabel(investment.payoutFrequency || getPayoutFrequencyFromAppliedRule(investment.appliedRule))}</strong></p>
                                                 </div>
+                                                <ScssCalculationDiagnostic
+                                                  diagnostic={investment.calculationDiagnostic}
+                                                  selectedFinancialYear={selectedFinancialYear}
+                                                  formatCurrency={formatCurrency}
+                                                />
                                               </article>
                                             ))}
                                           </div>
