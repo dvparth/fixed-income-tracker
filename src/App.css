@@ -4810,3 +4810,149 @@
     display: none;
   }
 }
+
+
+/* Owner-scoped financial-year tax calculator */
+.tax-api-panel {
+  display: grid;
+  gap: 16px;
+  padding: 18px;
+  border: 1px solid var(--border-color, rgba(128, 128, 128, .22));
+  border-radius: 16px;
+  background: var(--surface, rgba(128, 128, 128, .035));
+}
+.tax-api-panel h3,
+.tax-api-panel h4,
+.tax-api-panel p {
+  margin-top: 0;
+}
+.tax-api-panel .section-head {
+  align-items: flex-start;
+  gap: 12px;
+}
+.tax-api-form {
+  display: grid;
+  gap: 14px;
+}
+.tax-api-form-grid,
+.tax-api-regime-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.tax-api-field {
+  min-width: 0;
+}
+.tax-api-field input,
+.tax-api-field select {
+  width: 100%;
+}
+.tax-api-field small,
+.tax-api-input-details > small {
+  display: block;
+  margin-top: 5px;
+  color: var(--muted, #737373);
+  font-size: 12px;
+}
+.tax-api-input-details {
+  padding: 12px;
+  border: 1px solid var(--border-color, rgba(128, 128, 128, .2));
+  border-radius: 12px;
+}
+.tax-api-input-details summary,
+.tax-api-regime-card details summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.tax-api-input-details .tax-api-form-grid {
+  margin-top: 12px;
+}
+.tax-api-interest-summary,
+.tax-api-results,
+.tax-api-regime-card {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border-color, rgba(128, 128, 128, .2));
+  border-radius: 12px;
+}
+.tax-api-summary-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  color: var(--muted, #737373);
+  font-size: 12px;
+}
+.tax-api-regime-card .section-head strong {
+  font-size: 22px;
+  white-space: nowrap;
+}
+.tax-api-result-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.tax-api-result-grid div {
+  display: grid;
+  gap: 3px;
+}
+.tax-api-result-grid dt {
+  color: var(--muted, #737373);
+  font-size: 12px;
+}
+.tax-api-result-grid dd {
+  margin: 0;
+  font-weight: 650;
+}
+.tax-api-trace {
+  display: grid;
+  gap: 8px;
+  padding-left: 20px;
+}
+.tax-api-trace li {
+  padding-left: 2px;
+}
+.tax-api-trace li strong {
+  float: right;
+}
+.tax-api-trace li small {
+  display: block;
+  color: var(--muted, #737373);
+}
+.tax-api-disclaimer {
+  margin-bottom: 0;
+  color: var(--muted, #737373);
+  font-size: 12px;
+  line-height: 1.5;
+}
+@media (max-width: 680px) {
+  .tax-api-form-grid,
+  .tax-api-regime-grid,
+  .tax-api-result-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tax-api-panel {
+    padding: 14px;
+  }
+}
+
+.tax-api-help {
+  margin: 8px 0 0;
+  color: var(--muted, #737373);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.tax-api-balance {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface, rgba(128, 128, 128, .08));
+  font-size: 13px;
+}
+.tax-api-balance strong {
+  font-size: 17px;
+}

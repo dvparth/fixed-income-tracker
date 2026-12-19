@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   calculateFinancialYearInterestAccruals,
   estimateInvestmentTaxView,
+  generateOwnerWiseFYTaxSummary,
   normalizeInterestAccrualConfig,
   parseFinancialYearLabel,
 } from '../shared/fyTaxEngine.js'
@@ -30,7 +31,29 @@ test('Quarterly calculation + quarterly payout stays non-compounding', () => {
   assert.equal(normalized.calculationFrequency, 'SIMPLE')
 })
 
-test('Quarterly payout products use simple daily interest on original principal', () => {
+test('Periodic-payout FD settles its final partial payout period at maturity', () => {
+  const breakdown = estimateInvestmentTaxView(
+    {
+      principal: 200000,
+      annualRate: 0.0725,
+      valueDate: '2025-01-01',
+      maturityDate: '2025-08-15',
+      interestCalculationFrequency: 'Quarterly',
+      interestPayoutFrequency: 'Quarterly',
+    },
+    parseFinancialYearLabel('2025-26'),
+  )
+
+  assert.ok(breakdown.estimatedInterestAccrued > 0)
+  assert.equal(breakdown.estimatedInterestAccrued, 5403)
+  assert.equal(
+    breakdown.estimatedInterestPaid,
+    8978,
+    'Cash basis includes the prior-FY quarter paid on 1 April and the final stub settled at maturity',
+  )
+})
+
+test('SCSS rounds each simple-interest calendar-quarter payment to the nearest rupee', () => {
   const principal = 1500000
   const annualRate = 0.0725
   const valueDate = '2025-04-01'
@@ -57,8 +80,7 @@ test('Quarterly payout products use simple daily interest on original principal'
     },
   )
 
-  const daysInFy = 365
-  const expectedSimpleInterest = Math.round(principal * annualRate * daysInFy / 365)
+  const expectedSimpleInterest = Math.round((principal * annualRate) / 4) * 4
 
   assert.equal(breakdown.payoutFrequency, 'QUARTERLY')
   assert.equal(breakdown.calculationFrequency, 'SIMPLE')
@@ -67,6 +89,24 @@ test('Quarterly payout products use simple daily interest on original principal'
     expectedSimpleInterest,
     `Expected simple FY interest ${expectedSimpleInterest}, received ${breakdown.estimatedTaxableInterest}`,
   )
+})
+
+test('SCSS instrument label is recognized and uses calendar-quarter simple interest', () => {
+  const breakdown = estimateInvestmentTaxView(
+    {
+      principal: 1500000,
+      annualRate: 0.074,
+      valueDate: '2025-08-03',
+      maturityDate: '2030-08-03',
+      investmentType: 'SCSS',
+    },
+    parseFinancialYearLabel('2025-26'),
+  )
+
+  assert.equal(breakdown.appliedRule, 'SCSS_CALENDAR_QUARTER_SIMPLE')
+  assert.equal(breakdown.calculationFrequency, 'SIMPLE')
+  assert.equal(breakdown.payoutFrequency, 'QUARTERLY')
+  assert.equal(breakdown.estimatedTaxableInterest, 73296)
 })
 
 test('Simple + At maturity compounds for row-19 style case', () => {
@@ -94,8 +134,8 @@ test('Simple + At maturity compounds for row-19 style case', () => {
   assert.equal(breakdown.calculationFrequency, 'QUARTERLY')
   assert.equal(breakdown.payoutFrequency, 'CUMULATIVE')
   assert.ok(
-    breakdown.estimatedTaxableInterest >= 8300 && breakdown.estimatedTaxableInterest <= 8450,
-    `Expected compounded FY taxable interest near 8370, received ${breakdown.estimatedTaxableInterest}`,
+    breakdown.estimatedTaxableInterest >= 8200 && breakdown.estimatedTaxableInterest <= 8350,
+    `Expected maturity-date-exclusive compounded FY taxable interest near 8285, received ${breakdown.estimatedTaxableInterest}`,
   )
 })
 
@@ -327,7 +367,7 @@ test('Yearly compounding distributes FY accruals across a 5-year at-maturity dep
     '2023-24': 41013,
     '2024-25': 43801,
     '2025-26': 46780,
-    '2026-27': 8658,
+    '2026-27': 8302,
   }
 
   accruals.forEach((entry) => {
@@ -336,4 +376,174 @@ test('Yearly compounding distributes FY accruals across a 5-year at-maturity dep
       `Expected FY ${entry.financialYear} near ${expected[entry.financialYear]}, received ${entry.interestAccrued}`,
     )
   })
+})
+
+
+test('Closed investments contribute only the interest attributable to the selected FY', () => {
+  const breakdown = estimateInvestmentTaxView(
+    {
+      id: 'closed-fd-1',
+      principal: 100000,
+      annualRate: 0.07,
+      valueDate: '2025-04-01',
+      maturityDate: '2026-01-01',
+      closureDate: '2026-01-01',
+      maturityBeforeTax: 110000,
+      status: 'Closed',
+      interestCalculationFrequency: 'Quarterly',
+      interestPayoutFrequency: 'At maturity',
+      tdsPercent: 10,
+    },
+    parseFinancialYearLabel('2025-26'),
+  )
+
+  assert.equal(breakdown.status, 'Closed')
+  assert.equal(breakdown.estimatedTaxableInterest, 10000)
+  assert.equal(breakdown.estimatedInterestPaid, 10000)
+  assert.equal(breakdown.estimatedTds, 0, 'A TDS percentage must not be treated as rupee TDS paid')
+  assert.equal(breakdown.estimatedAdditionalTaxLiability, 0, 'Tax liability is calculated by the tax API, not an assumed slab')
+})
+
+test('Investments maturing in the next FY contribute selected-FY accrual up to 31 March', () => {
+  const breakdown = estimateInvestmentTaxView(
+    {
+      id: 'next-fy-maturity',
+      principal: 200000,
+      annualRate: 0.0725,
+      valueDate: '2025-10-01',
+      maturityDate: '2026-07-01',
+      interestCalculationFrequency: 'Quarterly',
+      interestPayoutFrequency: 'At maturity',
+      status: 'Open',
+    },
+    parseFinancialYearLabel('2025-26'),
+  )
+
+  assert.ok(breakdown.estimatedTaxableInterest > 0)
+  assert.equal(breakdown.estimatedInterestPaid, 0, 'Cumulative interest is not received before next-FY maturity')
+  assert.ok(breakdown.estimatedTaxableInterest < 200000 * 0.0725)
+  assert.equal(breakdown.maturityDate, '2026-07-01')
+})
+
+
+test('Owner FY summary retains closed holdings and future maturities in the same interest rollup', () => {
+  const summary = generateOwnerWiseFYTaxSummary(
+    [
+      {
+        id: 'closed-fd',
+        ownerId: 'owner-1',
+        ownerName: 'Owner One',
+        principal: 100000,
+        annualRate: 0.07,
+        valueDate: '2025-04-01',
+        maturityDate: '2026-01-01',
+        closureDate: '2026-01-01',
+        maturityBeforeTax: 110000,
+        status: 'Closed',
+        interestCalculationFrequency: 'Quarterly',
+        interestPayoutFrequency: 'At maturity',
+      },
+      {
+        id: 'next-fy-fd',
+        ownerId: 'owner-1',
+        ownerName: 'Owner One',
+        principal: 200000,
+        annualRate: 0.0725,
+        valueDate: '2025-10-01',
+        maturityDate: '2026-07-01',
+        status: 'Open',
+        interestCalculationFrequency: 'Quarterly',
+        interestPayoutFrequency: 'At maturity',
+      },
+    ],
+    '2025-26',
+  )
+
+  assert.equal(summary.ownerWiseSummary.length, 1)
+  assert.equal(summary.ownerWiseSummary[0].investmentCount, 2)
+  assert.deepEqual(
+    summary.ownerWiseSummary[0].investmentBreakdown.map((item) => item.status).sort(),
+    ['Closed', 'Open'],
+  )
+  assert.ok(summary.ownerWiseSummary[0].totalEstimatedTaxableInterest > 10000)
+})
+
+
+test('Quarterly cumulative FD excludes maturity date and matches bank benchmark', () => {
+  const investment = {
+    principal: 371500,
+    annualRate: 0.0645,
+    valueDate: '2026-06-11',
+    maturityDate: '2027-08-29',
+    interestCalculationFrequency: 'Quarterly',
+    interestPayoutFrequency: 'At maturity',
+  }
+  const bankMaturityAmount = 401577
+  const accruedInterest = calculateFinancialYearInterestAccruals(investment)
+    .reduce((sum, entry) => sum + entry.interestAccrued, 0)
+  const estimatedMaturityAmount = investment.principal + accruedInterest
+
+  assert.ok(
+    Math.abs(estimatedMaturityAmount - bankMaturityAmount) <= 1,
+    `Expected maturity amount near ${bankMaturityAmount}, received ${estimatedMaturityAmount}`,
+  )
+})
+
+
+test('SCSS accrues simple interest in calendar quarters and credits quarterly cash on the next weekday', () => {
+  const breakdown = estimateInvestmentTaxView(
+    {
+      principal: 100000,
+      annualRate: 0.082,
+      valueDate: '2025-04-01',
+      maturityDate: '2027-03-31',
+      investmentType: 'SCSS',
+      interestCalculationFrequency: 'Quarterly',
+      interestPayoutFrequency: 'Quarterly',
+    },
+    parseFinancialYearLabel('2025-26'),
+  )
+
+  assert.equal(breakdown.appliedRule, 'SCSS_CALENDAR_QUARTER_SIMPLE')
+  assert.equal(breakdown.calculationFrequency, 'SIMPLE')
+  assert.equal(breakdown.payoutFrequency, 'QUARTERLY')
+  assert.equal(breakdown.estimatedInterestAccrued, 8200)
+  assert.equal(
+    breakdown.estimatedInterestPaid,
+    6150,
+    'The March-quarter payment is credited on 1 April and belongs to the next FY',
+  )
+})
+
+test('SCSS maturity on quarter-end pays the final quarter in the maturity FY', () => {
+  const breakdown = estimateInvestmentTaxView(
+    {
+      principal: 100000,
+      annualRate: 0.082,
+      valueDate: '2021-04-01',
+      maturityDate: '2026-03-31',
+      investmentType: 'SCSS',
+    },
+    parseFinancialYearLabel('2025-26'),
+  )
+
+  assert.equal(breakdown.estimatedInterestAccrued, 8200)
+  assert.equal(breakdown.estimatedInterestPaid, 10250)
+})
+
+test('SCSS prorates a broken first quarter using actual days in that calendar quarter', () => {
+  const breakdown = estimateInvestmentTaxView(
+    {
+      principal: 100000,
+      annualRate: 0.082,
+      valueDate: '2025-05-15',
+      maturityDate: '2025-06-30',
+      investmentType: 'Senior Citizens Savings Scheme',
+    },
+    parseFinancialYearLabel('2025-26'),
+  )
+
+  // 47 inclusive days from 15 May through 30 June; 91 days in Apr-Jun.
+  assert.equal(breakdown.estimatedInterestAccrued, Math.round((47 * 2050) / 91))
+  assert.equal(breakdown.estimatedInterestPaid, Math.round((47 * 2050) / 91))
 })

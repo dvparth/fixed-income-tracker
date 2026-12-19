@@ -153,6 +153,85 @@ const getFinancialYearLabelFromDate = (date) => {
   return `${startYear}-${String((startYear + 1) % 100).padStart(2, '0')}`
 }
 
+const isScssInvestment = (investment = {}) => {
+  const type = [investment.investmentType, investment.instrumentType].map(normalizeText).join(' ')
+  return /\bscss\b/.test(type) || /senior citizens? savings scheme/.test(type)
+}
+
+const getFirstWeekdayAfter = (date) => {
+  const result = addDays(date, 1)
+  while (result.getDay() === 0 || result.getDay() === 6) {
+    result.setDate(result.getDate() + 1)
+  }
+  return result
+}
+
+const buildScssTimeline = (investment, selectedFinancialYear, valueDate, maturityDate, principal, annualRate) => {
+  const financialYearMap = new Map()
+  const selectedLabel = selectedFinancialYear?.label || ''
+  let selectedAccrued = 0
+  let selectedPaid = 0
+  let totalInterest = 0
+  const startQuarterMonth = Math.floor(valueDate.getMonth() / 3) * 3
+  let quarterStart = new Date(valueDate.getFullYear(), startQuarterMonth, 1)
+
+  while (quarterStart.getTime() <= maturityDate.getTime()) {
+    const quarterEnd = new Date(quarterStart.getFullYear(), quarterStart.getMonth() + 3, 0)
+    const periodStart = valueDate.getTime() > quarterStart.getTime() ? valueDate : quarterStart
+    const periodEnd = maturityDate.getTime() < quarterEnd.getTime() ? maturityDate : quarterEnd
+    const daysInPeriod = Math.floor((periodEnd.getTime() - periodStart.getTime()) / 86400000) + 1
+    const daysInQuarter = Math.floor((quarterEnd.getTime() - quarterStart.getTime()) / 86400000) + 1
+    const quarterInterest = principal * annualRate / 4
+    // SCSS broken-quarter interest is prorated by actual days in that calendar quarter.
+    // Scheme interest is rounded to the nearest rupee for each quarterly payment.
+    const proratedInterest = (daysInPeriod * quarterInterest) / daysInQuarter
+    const periodInterest = roundAmount(proratedInterest)
+    const accrualDate = periodEnd
+    const isMaturityQuarter = periodEnd.getTime() === maturityDate.getTime()
+    const paymentDate = isMaturityQuarter ? maturityDate : getFirstWeekdayAfter(quarterEnd)
+    const accrualFY = getFinancialYearLabelFromDate(accrualDate)
+    const paymentFY = getFinancialYearLabelFromDate(paymentDate)
+    addToFinancialYearMap(financialYearMap, accrualFY, 'interestAccrued', periodInterest)
+    addToFinancialYearMap(financialYearMap, paymentFY, 'interestPaid', periodInterest)
+    totalInterest += periodInterest
+    if (selectedLabel && accrualFY === selectedLabel) selectedAccrued += periodInterest
+    if (selectedLabel && paymentFY === selectedLabel) selectedPaid += periodInterest
+
+    quarterStart = new Date(quarterStart.getFullYear(), quarterStart.getMonth() + 3, 1)
+  }
+
+  const accrualByFinancialYear = Array.from(financialYearMap.entries())
+    .map(([financialYear, entry]) => ({
+      financialYear,
+      interestAccrued: roundAmount(entry.interestAccrued),
+      interestPaid: roundAmount(entry.interestPaid),
+      totalInterest: roundAmount(entry.interestAccrued),
+    }))
+    .sort((left, right) => left.financialYear.localeCompare(right.financialYear))
+  const hasSelectedFinancialYear = Boolean(selectedFinancialYear)
+
+  return {
+    valid: true,
+    valueDate,
+    maturityDate,
+    principal,
+    annualRate,
+    accrualByFinancialYear,
+    totalInterest: roundAmount(totalInterest),
+    selectedFinancialYearInterest: hasSelectedFinancialYear ? roundAmount(selectedAccrued) : 0,
+    selectedFinancialYearBreakdown: {
+      financialYear: selectedLabel,
+      interestAccrued: hasSelectedFinancialYear ? roundAmount(selectedAccrued) : 0,
+      interestPaid: hasSelectedFinancialYear ? roundAmount(selectedPaid) : 0,
+      totalInterest: hasSelectedFinancialYear ? roundAmount(selectedAccrued) : 0,
+    },
+    calculationFrequency: 'SIMPLE',
+    payoutFrequency: 'QUARTERLY',
+    hasExplicitCalculationFrequency: true,
+    hasExplicitPayoutFrequency: true,
+  }
+}
+
 const normalizeCalculationFrequency = (value) => {
   const normalizedValue = String(value || '').trim().toUpperCase()
   if (normalizedValue === 'SIMPLE INTEREST') {
@@ -281,10 +360,15 @@ const buildBoundarySet = (valueDate, maturityDate, periodMonths) => {
     return boundaries
   }
 
-  let cursor = addMonths(valueDate, periodMonths)
-  while (cursor.getTime() <= maturityDate.getTime()) {
+  // Anchor each boundary to the original value date. Repeatedly adding months
+  // to a clamped date (for example, Jan 31 -> Feb 28 -> Mar 28) drifts the schedule.
+  let periodIndex = 1
+  let cursor = addMonths(valueDate, periodMonths * periodIndex)
+  // The maturity date is a payout date, not an accrual day.
+  while (cursor.getTime() < maturityDate.getTime()) {
     boundaries.add(toYmd(cursor))
-    cursor = addMonths(cursor, periodMonths)
+    periodIndex += 1
+    cursor = addMonths(valueDate, periodMonths * periodIndex)
   }
 
   return boundaries
@@ -322,6 +406,10 @@ const buildDailyAccrualTimeline = (investment, selectedFinancialYear = null) => 
   const { effectiveStart, effectiveEnd, hasOverlap: hasSelectedFinancialYearOverlap } =
     clipTimelineToFinancialYear(valueDate, maturityDate, selectedFinancialYear)
 
+  if (isScssInvestment(investment)) {
+    return buildScssTimeline(investment, selectedFinancialYear, valueDate, maturityDate, principal, annualRate)
+  }
+
   const normalizedConfig = normalizeInterestAccrualConfig({
     ...investment,
     interestCalculationFrequency:
@@ -351,7 +439,7 @@ const buildDailyAccrualTimeline = (investment, selectedFinancialYear = null) => 
   let selectedFinancialYearInterestAccrued = 0
   let selectedFinancialYearInterestPaid = 0
 
-  while (cursor.getTime() <= maturityDate.getTime()) {
+  while (cursor.getTime() < maturityDate.getTime()) {
     const dayKey = toYmd(cursor)
     const interestBasePrincipal = normalizedConfig.compoundingEnabled
       ? currentPrincipal
@@ -407,7 +495,9 @@ const buildDailyAccrualTimeline = (investment, selectedFinancialYear = null) => 
     cursor = nextDay
   }
 
-  if (accumulatedInterestSinceLastPayout > 0 && payoutFrequency === 'CUMULATIVE') {
+  // Any final stub period is settled at maturity, including periodic-payout
+  // deposits that mature between scheduled payout dates.
+  if (accumulatedInterestSinceLastPayout > 0) {
     addToFinancialYearMap(
       financialYearMap,
       getFinancialYearLabelFromDate(maturityDate),
@@ -540,7 +630,9 @@ export const estimateInvestmentTaxView = (investment, selectedFY, ownerTaxProfil
 
   const timeline = buildDailyAccrualTimeline(investment, fy)
   const appliedRule = timeline.valid
-    ? buildAppliedRuleLabel(timeline.calculationFrequency, timeline.payoutFrequency)
+    ? isScssInvestment(investment)
+      ? 'SCSS_CALENDAR_QUARTER_SIMPLE'
+      : buildAppliedRuleLabel(timeline.calculationFrequency, timeline.payoutFrequency)
     : 'INSUFFICIENT_DATA'
   const confidenceLevel = timeline.valid
     ? buildConfidenceLevel({
@@ -582,12 +674,10 @@ export const estimateInvestmentTaxView = (investment, selectedFY, ownerTaxProfil
   }
 
   const estimatedTotalInterest = timeline.selectedFinancialYearInterest
-  const estimatedTds = Math.max(roundAmount(estimatedTotalInterest * 0.1), 0)
-  const ownerTaxSlabDecimal = parsePercentToDecimal(profile.ownerTaxSlab)
-  const estimatedAdditionalTaxLiability = Math.max(
-    roundAmount(estimatedTotalInterest * ownerTaxSlabDecimal - estimatedTds),
-    0,
-  )
+  // TDS is not derivable from the investment's TDS percentage. Only actual
+  // rupee TDS certificates / statements can be counted as tax credits.
+  const estimatedTds = 0
+  const estimatedAdditionalTaxLiability = 0
 
   return {
     ownerId: profile.ownerId,
