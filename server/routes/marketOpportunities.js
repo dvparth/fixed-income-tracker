@@ -113,8 +113,17 @@ export const registerMarketOpportunityRoutes = (app, dependencies) => {
           response.status(404).json({ message: 'The market record to supersede was not found or is no longer active.' })
           return
         }
-        if (previousRecord.productKey !== input.productKey) {
-          response.status(400).json({ message: 'A new version can only supersede a record with the same product key.' })
+        if (previousRecord.productKey !== input.productKey || previousRecord.category !== input.category) {
+          response.status(400).json({ message: 'A new version can only supersede a record with the same product key and category.' })
+          return
+        }
+      } else {
+        const existingRecord = await MarketOpportunity.findOne({
+          productKey: input.productKey,
+          status: 'active',
+        }).lean()
+        if (existingRecord) {
+          response.status(409).json({ message: 'An active record already uses this product key. Create a new version by selecting the existing record to supersede.' })
           return
         }
       }
