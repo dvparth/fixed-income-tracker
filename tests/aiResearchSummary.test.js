@@ -3,6 +3,16 @@ import assert from 'node:assert/strict'
 
 import { applyResearchScope, buildResearchDepositFilter, buildResearchPortfolioSummary, containResearchReply, normalizeResearchMarkdown } from '../server/routes/ai.js'
 
+test('supports market research with an empty portfolio', () => {
+  const summary = buildResearchPortfolioSummary([], '2026-12-19')
+
+  assert.equal(summary.recordsAnalyzed, 0)
+  assert.equal(summary.totalPrincipalAmount, 0)
+  assert.equal(summary.weightedAverageAnnualInterestRatePercent, null)
+  assert.deepEqual(summary.upcomingMaturityLadder, [])
+  assert.deepEqual(summary.instrumentBreakdown, [])
+})
+
 test('builds a compact maturity and concentration summary without raw/private fields', () => {
   const deposits = [
     {
