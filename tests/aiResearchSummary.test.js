@@ -183,6 +183,23 @@ test('normalizes inline AI headings and list items into readable Markdown blocks
   assert.match(normalized, /## Next step\\n\\n- Obtain statements\\./)
 })
 
+test('closed investments are separated from current portfolio exposure aggregates', () => {
+  const summary = buildResearchPortfolioSummary([
+    { instrumentType: 'Bank FD', principalAmount: 100000, interestRate: 7, status: 'Active' },
+    { instrumentType: 'Bank FD', principalAmount: 200000, interestRate: 7.2, status: 'Active' },
+    { instrumentType: 'SCSS', principalAmount: 150000, interestRate: 8.2, status: 'Closed', closureDate: '2026-08-01' },
+  ], '2026-12-19')
+
+  assert.equal(summary.recordsAnalyzed, 2)
+  assert.equal(summary.historicalRecordsAnalyzed, 1)
+  assert.equal(summary.totalPrincipalAmount, 300000)
+  assert.equal(summary.weightedAverageAnnualInterestRatePercent, 7.13)
+  assert.deepEqual(summary.instrumentBreakdown, [
+    { instrumentType: 'Bank FD', holdingCount: 2, principalAmount: 300000 },
+  ])
+  assert.deepEqual(summary.largestHoldings.map((item) => item.instrumentType), ['Bank FD', 'Bank FD'])
+})
+
 test('contains model output to a strict maximum word count', () => {
   const reply = Array.from({ length: 400 }, (_, index) => `word${index}`).join(' ')
   const contained = containResearchReply(reply, 350)
