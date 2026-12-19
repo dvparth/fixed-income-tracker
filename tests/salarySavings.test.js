@@ -7,6 +7,7 @@ import request from 'supertest'
 import ExcelJS from 'exceljs'
 import {
   createRenewedInvestmentAllocation,
+  deriveMaturitySalaryAllocations,
   filterSavingsByFinancialYear,
   splitInvestmentAllocations,
   summarizeInvestmentSalaryFunding,
@@ -778,6 +779,140 @@ test('investment salary funding only includes links to the selected investment',
     outsideAmount: 500,
     links: [{ salaryMonth: '2026-04', amount: 300 }, { salaryMonth: '2026-05', amount: 200 }],
   })
+})
+
+test('maturity-funded investments inherit salary attribution in proportion to maturity cash reinvested', () => {
+  const savings = [{
+    id: 'salary-april',
+    salaryMonth: '2026-04',
+    amount: 900,
+    unavailable: [{ amount: 100 }],
+    investmentAllocations: [{ id: 'source-salary-link', investmentId: 'source', amount: 700 }],
+  }]
+  const investments = [
+    { id: 'source', principalAmount: 1000, maturityAfterTax: 1200, status: 'Closed' },
+    {
+      id: 'destination',
+      principalAmount: 600,
+      status: 'Open',
+      allocations: [{ eventId: 'maturity:source', amount: 600 }],
+    },
+  ]
+
+  const attributed = deriveMaturitySalaryAllocations(savings, investments)
+  const destinationLink = attributed[0].investmentAllocations.find(
+    (allocation) => allocation.investmentId === 'destination',
+  )
+
+  assert.equal(destinationLink.amount, 350)
+  assert.equal(destinationLink.isMaturityAttributed, true)
+  assert.deepEqual(summarizeSavings(attributed, investments), {
+    savings: 900,
+    invested: 350,
+    unavailable: 100,
+    remaining: 450,
+  })
+  assert.deepEqual(summarizeInvestmentSalaryFunding(
+    attributed,
+    'destination',
+    600,
+    investments,
+  ), {
+    total: 350,
+    outsideAmount: 250,
+    links: [{ salaryMonth: '2026-04', amount: 350, isMaturityAttributed: true }],
+  })
+
+  const editedInvestments = investments.map((investment) =>
+    investment.id === 'destination'
+      ? { ...investment, allocations: [{ eventId: 'maturity:source', amount: 300 }] }
+      : investment,
+  )
+  const edited = deriveMaturitySalaryAllocations(savings, editedInvestments)
+  assert.equal(
+    edited[0].investmentAllocations.find((allocation) => allocation.investmentId === 'destination').amount,
+    175,
+  )
+})
+
+test('maturity salary attribution follows reinvestment chains and respects explicit salary links', () => {
+  const savings = [{
+    id: 'salary-may',
+    salaryMonth: '2026-05',
+    amount: 1000,
+    unavailable: [],
+    investmentAllocations: [{ id: 'original-link', investmentId: 'original', amount: 400 }],
+  }]
+  const investments = [
+    { id: 'original', principalAmount: 1000, maturityAfterTax: 1000, status: 'Closed' },
+    {
+      id: 'middle',
+      principalAmount: 1000,
+      maturityAfterTax: 1000,
+      status: 'Closed',
+      allocations: [{ eventId: 'maturity:original', amount: 1000 }],
+    },
+    {
+      id: 'final',
+      principalAmount: 500,
+      status: 'Open',
+      allocations: [{ eventId: 'maturity:middle', amount: 500 }],
+    },
+  ]
+
+  const attributed = deriveMaturitySalaryAllocations(savings, investments)
+  assert.equal(
+    attributed[0].investmentAllocations.find((allocation) => allocation.investmentId === 'middle').amount,
+    400,
+  )
+  assert.equal(
+    attributed[0].investmentAllocations.find((allocation) => allocation.investmentId === 'final').amount,
+    200,
+  )
+
+  const explicitlyLinked = deriveMaturitySalaryAllocations([{
+    ...savings[0],
+    investmentAllocations: [
+      ...savings[0].investmentAllocations,
+      { id: 'explicit-final-link', investmentId: 'final', amount: 100 },
+    ],
+  }], investments)
+  const finalLinks = explicitlyLinked[0].investmentAllocations.filter(
+    (allocation) => allocation.investmentId === 'final',
+  )
+  assert.deepEqual(finalLinks.map((allocation) => allocation.amount), [100])
+  assert.equal(finalLinks[0].isMaturityAttributed, undefined)
+})
+
+test('derived maturity links respect salary-month and destination principal limits', () => {
+  const savings = [{
+    id: 'salary-june',
+    salaryMonth: '2026-06',
+    amount: 1000,
+    unavailable: [{ amount: 100 }],
+    investmentAllocations: [
+      { id: 'source-link', investmentId: 'source', amount: 700 },
+      { id: 'other-current-link', investmentId: 'other', amount: 800 },
+    ],
+  }]
+  const investments = [
+    { id: 'source', principalAmount: 1000, maturityAfterTax: 700, status: 'Closed' },
+    { id: 'other', principalAmount: 800, status: 'Open' },
+    {
+      id: 'destination',
+      principalAmount: 600,
+      status: 'Open',
+      allocations: [{ eventId: 'maturity:source', amount: 700 }],
+    },
+  ]
+
+  const attributed = deriveMaturitySalaryAllocations(savings, investments)
+  const destinationLink = attributed[0].investmentAllocations.find(
+    (allocation) => allocation.investmentId === 'destination',
+  )
+  assert.equal(destinationLink.amount, 100)
+  assert.equal(summarizeSavings(attributed, investments).invested, 900)
+  assert.equal(summarizeSavings(attributed, investments).remaining, 0)
 })
 
 test('backup parser preserves malformed salary rows for validation', async () => {

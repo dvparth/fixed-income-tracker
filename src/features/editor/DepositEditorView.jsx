@@ -338,7 +338,7 @@ export default function DepositEditorView({
           <section className="editor-section salary-funding-section">
             <div className="editor-section-head">
               <h3>Salary savings funding</h3>
-              <p>Shown separately from maturity and interest funding links below.</p>
+              <p>Maturity-funded investments inherit salary attribution proportionally; explicit salary links take precedence.</p>
             </div>
             <div className="editor-funding-summary">
               <div>
@@ -359,6 +359,7 @@ export default function DepositEditorView({
                 {salaryFundingSummary.links.map((link) => (
                   <span key={`${link.salaryMonth}-${link.amount}`}>
                     {link.salaryMonth}: {formatCurrency(link.amount)}
+                    {link.isMaturityAttributed && <small> · traced from maturity cash</small>}
                   </span>
                 ))}
               </div>

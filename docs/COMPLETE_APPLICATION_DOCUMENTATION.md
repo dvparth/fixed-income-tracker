@@ -185,7 +185,7 @@ Investment data includes identity (`id`, `srNo`), portfolio owner and actor IDs,
 
 Event IDs are deterministic strings: `maturity:<investmentId>` and `interest:<investmentId>:<YYYY-MM-DD>`. No database foreign key enforces these relationships; API validation resolves them against same-owner investment records and generated payout events.
 
-Salary links are separate from cash-event allocations. A salary-savings month can contain unavailable funds and investment allocations; renewal can transfer a selected amount from a parent-linked salary month to a successor. Closed investment links remain historical. The monthly balance is derived from target minus unavailable/current investment amounts; it is not a separate stored cash balance.
+Salary links are separate from cash-event allocations. A salary-savings month can contain unavailable funds and investment allocations; renewal can transfer a selected amount from a parent-linked salary month to a successor. For other investments funded by maturity cash, salary attribution is derived on display, proportionally to the share of the source's post-tax maturity proceeds reinvested; it is not stored as a duplicate salary allocation. An explicit salary link takes precedence over derived attribution for that month and investment. Closed investment links remain historical. The monthly balance is derived from target minus unavailable/current investment amounts; it is not a separate stored cash balance.
 
 `masterData.owners` contains display names, aliases, owner type, and tax slab metadata; it is not an identity or membership collection. `institutions` contain branches; instrument types are labels.
 

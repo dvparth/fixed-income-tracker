@@ -11,7 +11,7 @@ import DepositsView from './features/deposits/DepositsView.jsx'
 import DepositEditorView from './features/editor/DepositEditorView.jsx'
 import MastersView from './features/masters/MastersView.jsx'
 import SalarySavingsView from './features/salary/SalarySavingsView.jsx'
-import { createRenewedInvestmentAllocation, summarizeInvestmentSalaryFunding } from './features/salary/salarySavingsModel.js'
+import { createRenewedInvestmentAllocation, deriveMaturitySalaryAllocations, summarizeInvestmentSalaryFunding } from './features/salary/salarySavingsModel.js'
 import { downloadInvestmentsWorkbook } from './features/admin/exportWorkbook.js'
 import { DEMO_PORTFOLIO_LABEL } from '../shared/demoPortfolio.js'
 import { generateOwnerWiseFYTaxSummary, parseFinancialYearLabel } from '../shared/fyTaxEngine.js'
@@ -238,6 +238,13 @@ function App() {
   const [isDownloadingWorkbook, setIsDownloadingWorkbook] = useState(false)
   const [deposits, setDeposits] = useState([])
   const [salarySavings, setSalarySavings] = useState([])
+  const salarySavingsWithMaturityAttributions = useMemo(
+    () => deriveMaturitySalaryAllocations(
+      salarySavings,
+      deposits.filter((deposit) => !deposit.isDeleted),
+    ),
+    [deposits, salarySavings],
+  )
   const [salarySaveFeedback, setSalarySaveFeedback] = useState('')
   const [masterData, setMasterData] = useState(emptyMasterData)
   const [activeTab, setActiveTab] = useState('dashboard')
@@ -2041,9 +2048,45 @@ function App() {
   const principalAmountValue = Number(formValues.principalAmount || 0)
   const fundingDifference =
     formValues.principalAmount === '' ? null : principalAmountValue - linkedFundingAmount
+  const salaryFundingInvestmentId = editingId || '__salary-funding-preview__'
+  const salaryFundingInvestments = useMemo(() => {
+    const draftInvestment = {
+      id: salaryFundingInvestmentId,
+      principalAmount: principalAmountValue,
+      status: formValues.status,
+      allocations: parseAllocationEntries(formValues.allocationsText),
+    }
+
+    return editingId
+      ? deposits.map((deposit) =>
+          deposit.id === editingId ? { ...deposit, ...draftInvestment } : deposit,
+        )
+      : [...deposits, draftInvestment]
+  }, [
+    deposits,
+    editingId,
+    formValues.allocationsText,
+    formValues.status,
+    principalAmountValue,
+    salaryFundingInvestmentId,
+  ])
+  const salaryFundingSavings = useMemo(
+    () => deriveMaturitySalaryAllocations(salarySavings, salaryFundingInvestments),
+    [salaryFundingInvestments, salarySavings],
+  )
   const salaryFundingSummary = useMemo(
-    () => summarizeInvestmentSalaryFunding(salarySavings, editingId, principalAmountValue, deposits),
-    [deposits, editingId, principalAmountValue, salarySavings],
+    () => summarizeInvestmentSalaryFunding(
+      salaryFundingSavings,
+      salaryFundingInvestmentId,
+      principalAmountValue,
+      salaryFundingInvestments,
+    ),
+    [
+      principalAmountValue,
+      salaryFundingInvestmentId,
+      salaryFundingInvestments,
+      salaryFundingSavings,
+    ],
   )
   const sourcePreviewEvents = fundingEntries
     .map((entry) => cashFlowMap.get(entry.eventId))
@@ -2972,7 +3015,7 @@ function App() {
 
       {visibleActiveTab === 'salary-savings' && (
         <SalarySavingsView
-          savings={salarySavings}
+          savings={salarySavingsWithMaturityAttributions}
           investments={deposits.filter((deposit) => !deposit.isDeleted)}
           ownerUserId={activePortfolioOwnerId}
           isReadOnly={isReadOnlyPortfolio || isDemoMode}

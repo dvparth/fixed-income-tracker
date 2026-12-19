@@ -16,6 +16,10 @@ export default function SalarySavingsView({ savings, investments, ownerUserId, i
     () => filterSavingsByFinancialYear(savings, selectedFinancialYear),
     [savings, selectedFinancialYear],
   )
+  const editingMaturityAttributions = savings
+    .find((item) => item.id === editingId)
+    ?.investmentAllocations
+    ?.filter((line) => line.isMaturityAttributed) || []
   const totals = useMemo(
     () => summarizeSavings(scopedSavings, investments),
     [scopedSavings, investments],
@@ -24,7 +28,13 @@ export default function SalarySavingsView({ savings, investments, ownerUserId, i
   const edit = (item) => {
     const { current } = splitInvestmentAllocations(item, investments)
     setEditingId(item.id)
-    setDraft({ salaryMonth: item.salaryMonth, amount: String(item.amount), unavailable: item.unavailable || [], investmentAllocations: current, notes: item.notes || '' })
+    setDraft({
+      salaryMonth: item.salaryMonth,
+      amount: String(item.amount),
+      unavailable: item.unavailable || [],
+      investmentAllocations: current.filter((line) => !line.isMaturityAttributed),
+      notes: item.notes || '',
+    })
     setInvestmentSearches({})
     setError('')
   }
@@ -89,7 +99,7 @@ export default function SalarySavingsView({ savings, investments, ownerUserId, i
       <div className="section-head"><div><h3>{editingId ? 'Edit monthly target' : 'Add monthly target'}</h3><p>Backdated months are supported. A month can have one investment target.</p></div>{editingId && <button className="secondary-btn compact" type="button" onClick={() => { setEditingId(''); setDraft(emptyDraft()); setInvestmentSearches({}); setError('') }}>Cancel</button>}</div>
       <div className="settings-grid"><label className="field"><span>Salary month</span><input type="month" value={draft.salaryMonth} onChange={(e) => set('salaryMonth', e.target.value)} required /></label><label className="field"><span>Target amount</span><input type="number" min="0.01" step="0.01" value={draft.amount} onChange={(e) => set('amount', e.target.value)} required /></label></div>
       <label className="field"><span>Notes (optional)</span><input value={draft.notes} maxLength="500" onChange={(e) => set('notes', e.target.value)} /></label>
-      <div className="salary-lines"><div className="section-head"><div><h3>Investments funded</h3><p>Add one row for each investment funded from this salary month.</p></div><button className="secondary-btn compact" type="button" onClick={addInvestment}>{draft.investmentAllocations.length ? 'Add another investment' : 'Link investment'}</button></div>{draft.investmentAllocations.length > 0 && <>{draft.investmentAllocations.map((line, index) => <div className="salary-line" key={line.id}><label className="field salary-investment-search"><span>Search investment {index + 1}</span><input type="search" placeholder="Bank, account, holder, type, or ID" value={investmentSearches[line.id] || ''} onChange={(event) => setInvestmentSearches((current) => ({ ...current, [line.id]: event.target.value }))} /></label><label className="field"><span>Investment {index + 1}</span><select value={line.investmentId} onChange={(e) => updateLine('investmentAllocations', index, 'investmentId', e.target.value)}><option value="">Choose investment</option>{getVisibleInvestments(line).map((investment) => <option key={investment.id} value={investment.id}>{investment.bankName || 'Investment'} · {investment.accountNumber || investment.id} · {String(investment.status || 'Open').toLowerCase() === 'closed' ? 'Closed' : 'Active'}</option>)}</select></label><label className="field"><span>Amount</span><input className="amount-input" type="number" min="0.01" step="0.01" placeholder="0.00" value={line.amount} onChange={(e) => updateLine('investmentAllocations', index, 'amount', e.target.value)} /></label><button type="button" className="secondary-btn compact" onClick={() => removeLine('investmentAllocations', index)}>Remove</button></div>)}</>}</div>
+      <div className="salary-lines"><div className="section-head"><div><h3>Investments funded</h3><p>Amounts traced from maturity-funded investments are calculated automatically.</p></div><button className="secondary-btn compact" type="button" onClick={addInvestment}>{draft.investmentAllocations.length ? 'Add another investment' : 'Link investment'}</button></div>{editingMaturityAttributions.length > 0 && <p className="field-help">Automatically traced: {editingMaturityAttributions.map((line) => `${line.investmentLabel || line.investmentId} (${formatCurrency(line.amount)})`).join(', ')}. These amounts are recalculated from maturity funding.</p>}{draft.investmentAllocations.length > 0 && <>{draft.investmentAllocations.map((line, index) => <div className="salary-line" key={line.id}><label className="field salary-investment-search"><span>Search investment {index + 1}</span><input type="search" placeholder="Bank, account, holder, type, or ID" value={investmentSearches[line.id] || ''} onChange={(event) => setInvestmentSearches((current) => ({ ...current, [line.id]: event.target.value }))} /></label><label className="field"><span>Investment {index + 1}</span><select value={line.investmentId} onChange={(e) => updateLine('investmentAllocations', index, 'investmentId', e.target.value)}><option value="">Choose investment</option>{getVisibleInvestments(line).map((investment) => <option key={investment.id} value={investment.id}>{investment.bankName || 'Investment'} · {investment.accountNumber || investment.id} · {String(investment.status || 'Open').toLowerCase() === 'closed' ? 'Closed' : 'Active'}</option>)}</select></label><label className="field"><span>Amount</span><input className="amount-input" type="number" min="0.01" step="0.01" placeholder="0.00" value={line.amount} onChange={(e) => updateLine('investmentAllocations', index, 'amount', e.target.value)} /></label><button type="button" className="secondary-btn compact" onClick={() => removeLine('investmentAllocations', index)}>Remove</button></div>)}</>}</div>
       <div className="salary-lines"><div className="section-head"><div><h3>Unavailable target amount</h3><p>Record any portion of the target that cannot be invested, with a short reason.</p></div><button className="secondary-btn compact" type="button" onClick={addUnavailable}>Mark unavailable</button></div>{draft.unavailable.map((line, index) => <div className="salary-line" key={line.id}><input placeholder="Short reason, e.g. medical expense" value={line.reason} onChange={(e) => updateLine('unavailable', index, 'reason', e.target.value)} /><input type="number" min="0.01" step="0.01" placeholder="Amount" value={line.amount} onChange={(e) => updateLine('unavailable', index, 'amount', e.target.value)} /><button type="button" className="secondary-btn compact" onClick={() => removeLine('unavailable', index)}>Remove</button></div>)}</div>
       {error && <p className="field-error" role="alert">{error}</p>}<button className="primary-btn" disabled={saving}>{saving ? editingId ? 'Saving changes…' : 'Saving target…' : editingId ? 'Save changes' : 'Save target'}</button>
     </form>}
@@ -123,6 +133,7 @@ export default function SalarySavingsView({ savings, investments, ownerUserId, i
                     <ul>{current.map((line) => (
                       <li key={line.id || `${line.investmentId}-${line.amount}`}>
                         {line.investmentLabel || line.investmentId} ({formatCurrency(line.amount)})
+                        {line.isMaturityAttributed && <small> · traced from maturity cash</small>}
                         {line.parentInvestmentId && <small> · renewed from {line.parentInvestmentLabel || line.parentInvestmentId}</small>}
                       </li>
                     ))}</ul>
@@ -135,6 +146,7 @@ export default function SalarySavingsView({ savings, investments, ownerUserId, i
                       <li key={line.id || `${line.investmentId}-${line.amount}`}>
                         {line.investmentLabel || line.investmentId} — {formatCurrency(line.amount)}
                         {line.investmentDate && <small> · {line.investmentDate}</small>}
+                        {line.isMaturityAttributed && <small> · traced from maturity cash</small>}
                         <small> · Closed / superseded</small>
                       </li>
                     ))}</ul>
