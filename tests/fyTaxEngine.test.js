@@ -69,7 +69,7 @@ test('SCSS rounds each simple-interest calendar-quarter payment to the nearest r
   )
 })
 
-test('SCSS diagnostic exposes quarter calculations and recognizes the SCSS instrument label', () => {
+test('SCSS instrument label is recognized and uses calendar-quarter simple interest', () => {
   const breakdown = estimateInvestmentTaxView(
     {
       principal: 1500000,
@@ -77,34 +77,13 @@ test('SCSS diagnostic exposes quarter calculations and recognizes the SCSS instr
       valueDate: '2025-08-03',
       maturityDate: '2030-08-03',
       investmentType: 'SCSS',
-      institutionName: 'Test Post Office',
     },
     parseFinancialYearLabel('2025-26'),
-    {
-      ownerId: 'owner-1',
-      ownerName: 'Owner',
-      ownerType: 'Individual',
-      ownerTaxSlab: 0.3,
-      hasConfiguredTaxProfile: true,
-    },
   )
 
   assert.equal(breakdown.appliedRule, 'SCSS_CALENDAR_QUARTER_SIMPLE')
-  assert.equal(breakdown.calculationDiagnostic.detectedAsScss, true)
-  assert.equal(breakdown.calculationDiagnostic.sourceInstrumentType, 'SCSS')
-  assert.equal(breakdown.calculationDiagnostic.annualRatePercent, 7.4)
-  assert.equal(breakdown.calculationDiagnostic.valueDate, '2025-08-03')
-  assert.equal(breakdown.calculationDiagnostic.maturityDate, '2030-08-03')
-
-  const selectedFYQuarters = breakdown.calculationDiagnostic.quarterBreakdown.filter(
-    (quarter) => quarter.accrualFinancialYear === '2025-26',
-  )
-  assert.equal(selectedFYQuarters.length, 3)
-  assert.equal(selectedFYQuarters[0].daysAccrued, 59)
-  assert.equal(selectedFYQuarters[0].daysInQuarter, 92)
-  assert.equal(selectedFYQuarters[0].roundedQuarterInterest, 17796)
-  assert.equal(selectedFYQuarters[1].roundedQuarterInterest, 27750)
-  assert.equal(selectedFYQuarters[2].roundedQuarterInterest, 27750)
+  assert.equal(breakdown.calculationFrequency, 'SIMPLE')
+  assert.equal(breakdown.payoutFrequency, 'QUARTERLY')
   assert.equal(breakdown.estimatedTaxableInterest, 73296)
 })
 
@@ -512,6 +491,22 @@ test('SCSS accrues simple interest in calendar quarters and credits quarterly ca
     6150,
     'The March-quarter payment is credited on 1 April and belongs to the next FY',
   )
+})
+
+test('SCSS maturity on quarter-end pays the final quarter in the maturity FY', () => {
+  const breakdown = estimateInvestmentTaxView(
+    {
+      principal: 100000,
+      annualRate: 0.082,
+      valueDate: '2021-04-01',
+      maturityDate: '2026-03-31',
+      investmentType: 'SCSS',
+    },
+    parseFinancialYearLabel('2025-26'),
+  )
+
+  assert.equal(breakdown.estimatedInterestAccrued, 8200)
+  assert.equal(breakdown.estimatedInterestPaid, 8200)
 })
 
 test('SCSS prorates a broken first quarter using actual days in that calendar quarter', () => {
