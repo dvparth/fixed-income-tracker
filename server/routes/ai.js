@@ -278,7 +278,7 @@ export const registerAiRoutes = (app, dependencies) => {
           response.status(400).json({ message: 'No investments match the requested research scope.' })
           return
         }
-        if (request.portfolioContext.ownerUserId !== request.sessionUser.id) {
+        if (!request.portfolioContext.isOwner) {
           response.status(403).json({ message: 'AI research is available only to the portfolio owner until explicit shared-portfolio consent is supported.' })
           return
         }
