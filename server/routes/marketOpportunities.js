@@ -133,8 +133,15 @@ export const registerMarketOpportunityRoutes = (app, dependencies) => {
       })
 
       if (previousRecord) {
-        previousRecord.status = 'superseded'
-        await previousRecord.save()
+        const supersedeResult = await MarketOpportunity.updateOne(
+          { recordId: previousRecord.recordId, status: 'active' },
+          { $set: { status: 'superseded' } },
+        )
+        if (supersedeResult.modifiedCount !== 1) {
+          await MarketOpportunity.deleteOne({ recordId })
+          response.status(409).json({ message: 'The market record changed while this version was being created. Refresh the catalogue and retry.' })
+          return
+        }
       }
 
       await writeAdminAuditLog({
