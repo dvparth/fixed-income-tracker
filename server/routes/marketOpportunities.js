@@ -117,17 +117,22 @@ export const registerMarketOpportunityRoutes = (app, dependencies) => {
           response.status(400).json({ message: 'A new version can only supersede a record with the same product key and category.' })
           return
         }
-      } else {
+      } else if (input.verificationStatus === 'verified') {
         const existingRecord = await MarketOpportunity.findOne({
           productKey: input.productKey,
+          category: input.category,
           status: 'active',
         }).lean()
         if (existingRecord) {
-          response.status(409).json({ message: 'An active record already uses this product key. Create a new version by selecting the existing record to supersede.' })
+          response.status(409).json({ message: 'An active record already uses this product key. Select it as the version to supersede after verifying the replacement source.' })
           return
         }
       }
 
+      const latestVersion = await MarketOpportunity.findOne({
+        productKey: input.productKey,
+        category: input.category,
+      }).sort({ version: -1 }).lean()
       const recordId = crypto.randomUUID()
       const created = await MarketOpportunity.create({
         ...input,
@@ -137,16 +142,16 @@ export const registerMarketOpportunityRoutes = (app, dependencies) => {
         maturityDate: input.maturityDate ? new Date(input.maturityDate) : null,
         verifiedAt: input.verifiedAt ? new Date(input.verifiedAt) : null,
         verifiedByUserId: input.verificationStatus === 'verified' ? request.sessionUser.id : '',
-        version: previousRecord ? previousRecord.version + 1 : 1,
+        version: latestVersion ? latestVersion.version + 1 : 1,
         createdByUserId: request.sessionUser.id,
       })
 
-      if (previousRecord) {
-        const supersedeResult = await MarketOpportunity.updateOne(
-          { recordId: previousRecord.recordId, status: 'active' },
+      if (previousRecord && input.verificationStatus === 'verified') {
+        const supersedeResult = await MarketOpportunity.updateMany(
+          { productKey: input.productKey, category: input.category, status: 'active' },
           { $set: { status: 'superseded' } },
         )
-        if (supersedeResult.modifiedCount !== 1) {
+        if (supersedeResult.modifiedCount < 1) {
           await MarketOpportunity.deleteOne({ recordId })
           response.status(409).json({ message: 'The market record changed while this version was being created. Refresh the catalogue and retry.' })
           return
