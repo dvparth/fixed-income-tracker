@@ -4936,3 +4936,23 @@
     padding: 14px;
   }
 }
+
+.tax-api-help {
+  margin: 8px 0 0;
+  color: var(--muted, #737373);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.tax-api-balance {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface, rgba(128, 128, 128, .08));
+  font-size: 13px;
+}
+.tax-api-balance strong {
+  font-size: 17px;
+}
