@@ -449,3 +449,46 @@ test('Quarterly cumulative FD excludes maturity date and matches bank benchmark'
     `Expected maturity amount near ${bankMaturityAmount}, received ${estimatedMaturityAmount}`,
   )
 })
+
+
+test('SCSS accrues simple interest in calendar quarters and credits quarterly cash on the next weekday', () => {
+  const breakdown = estimateInvestmentTaxView(
+    {
+      principal: 100000,
+      annualRate: 0.082,
+      valueDate: '2025-04-01',
+      maturityDate: '2027-03-31',
+      investmentType: 'SCSS',
+      interestCalculationFrequency: 'Quarterly',
+      interestPayoutFrequency: 'Quarterly',
+    },
+    parseFinancialYearLabel('2025-26'),
+  )
+
+  assert.equal(breakdown.appliedRule, 'SCSS_CALENDAR_QUARTER_SIMPLE')
+  assert.equal(breakdown.calculationFrequency, 'SIMPLE')
+  assert.equal(breakdown.payoutFrequency, 'QUARTERLY')
+  assert.equal(breakdown.estimatedInterestAccrued, 8200)
+  assert.equal(
+    breakdown.estimatedInterestPaid,
+    6150,
+    'The March-quarter payment is credited on 1 April and belongs to the next FY',
+  )
+})
+
+test('SCSS prorates a broken first quarter using actual days in that calendar quarter', () => {
+  const breakdown = estimateInvestmentTaxView(
+    {
+      principal: 100000,
+      annualRate: 0.082,
+      valueDate: '2025-05-15',
+      maturityDate: '2025-06-30',
+      investmentType: 'Senior Citizens Savings Scheme',
+    },
+    parseFinancialYearLabel('2025-26'),
+  )
+
+  // 47 inclusive days from 15 May through 30 June; 91 days in Apr-Jun.
+  assert.equal(breakdown.estimatedInterestAccrued, Math.round((47 * 2050) / 91))
+  assert.equal(breakdown.estimatedInterestPaid, Math.round((47 * 2050) / 91))
+})
