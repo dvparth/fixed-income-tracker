@@ -255,10 +255,6 @@ export const registerAiRoutes = (app, dependencies) => {
         response.status(403).json({ message: 'AI research is available only to the portfolio owner until explicit shared-portfolio consent is supported.' })
         return
       }
-      if (!isConfigured(config)) {
-        response.status(503).json({ message: 'AI research is not configured on the server.' })
-        return
-      }
       try {
         const deposits = await Deposit.find(buildResearchDepositFilter(
           request.portfolioContext.ownerUserId,
@@ -269,19 +265,10 @@ export const registerAiRoutes = (app, dependencies) => {
           payoutMode: 1, tdsPercent: 1,
         }).limit(150).lean()
 
-        if (!deposits.length) {
-          response.status(400).json({ message: 'Add at least one investment before requesting AI research.' })
-          return
-        }
-
         const question = String(request.body?.question || '').trim()
         // Apply explicit exclusions before aggregation: excluded holdings cannot
         // leak through totals, breakdowns, maturity buckets, or top holdings.
         const scopedDeposits = applyResearchScope(deposits, question)
-        if (!scopedDeposits.length) {
-          response.status(400).json({ message: 'No investments match the requested research scope.' })
-          return
-        }
         const portfolioSummary = buildResearchPortfolioSummary(scopedDeposits)
         const marketRecords = MarketOpportunity
           ? await MarketOpportunity.find({ status: 'active' }).limit(500).lean()
@@ -311,6 +298,10 @@ export const registerAiRoutes = (app, dependencies) => {
             marketOpportunities: [],
             marketOpportunityExcludedCount: marketOpportunitySet.excludedCount,
           })
+          return
+        }
+        if (!isConfigured(config)) {
+          response.status(503).json({ message: 'AI research is not configured on the server.' })
           return
         }
         const systemPrompt = [
