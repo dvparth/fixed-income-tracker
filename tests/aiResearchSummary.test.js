@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { applyResearchScope, buildResearchDepositFilter, buildResearchPortfolioSummary, containResearchReply } from '../server/routes/ai.js'
+import { applyResearchScope, buildResearchDepositFilter, buildResearchPortfolioSummary, containResearchReply, normalizeResearchMarkdown } from '../server/routes/ai.js'
 
 test('builds a compact maturity and concentration summary without raw/private fields', () => {
   const deposits = [
@@ -172,6 +172,15 @@ test('does not apply closed-investment exclusion unless requested', () => {
     { instrumentType: 'SCSS', principalAmount: 500000, status: 'Closed' },
   ]
   assert.equal(applyResearchScope(deposits, 'Review my portfolio.').length, 2)
+})
+
+test('normalizes inline AI headings and list items into readable Markdown blocks', () => {
+  const reply = '### FY 2026-27 tax estimate - **Conclusion:** Cannot calculate liability. ## What can be estimated - **Illustrative annualized interest potential:** ₹5,000 - *Assumption:* full-year rate. ## Next step - Obtain statements.'
+  const normalized = normalizeResearchMarkdown(reply)
+
+  assert.match(normalized, /### FY 2026-27 tax estimate\\n\\n- \\*\\*Conclusion:/)
+  assert.match(normalized, /## What can be estimated\\n\\n- \\*\\*Illustrative annualized interest potential:/)
+  assert.match(normalized, /## Next step\\n\\n- Obtain statements\\./)
 })
 
 test('contains model output to a strict maximum word count', () => {
