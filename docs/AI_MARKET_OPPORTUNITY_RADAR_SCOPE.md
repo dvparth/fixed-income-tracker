@@ -1,0 +1,234 @@
+# AI Market Opportunity Radar
+
+## Program scope and implementation instructions
+
+### 1. Purpose
+
+Build a market research feature for YieldFlow that surfaces currently published, verified fixed-income offers and compares them with investments approaching maturity.
+
+The feature is intended to help a user discover and investigate relevant offers. It must not make investment decisions, promise returns, provide personalized financial or tax advice, or execute transactions.
+
+### 2. Product context
+
+YieldFlow records fixed-income investments, payout schedules, and maturity events, but it does not connect to banks or provide external market data. See the [product README](../README.md) and [application guide](./COMPLETE_APPLICATION_DOCUMENTATION.md).
+
+The initial product question is:
+
+> Given an upcoming maturity, what comparable fixed-deposit offers are currently published, what conditions matter, and where can I verify them?
+
+“Currently published” must always be qualified by the source, effective date, and verification time. An offer available today may not be available when an investment matures.
+
+### 3. Product principles
+
+1. Market facts come from verified source records, never from model memory or generated text.
+2. Every offer has traceable provenance and a visible freshness state.
+3. Compare products only when their material terms are sufficiently comparable.
+4. Let the user supply relevance criteria; do not declare a universal “best” product.
+5. AI explains sourced results; deterministic application logic filters, ranks, and calculates.
+6. No automated investment actions, renewals, transfers, or product applications.
+7. Fail visibly when market data is unavailable, stale, conflicting, or unverified.
+
+### 4. Goals
+
+- Help users research fixed-income offers relevant to upcoming maturities.
+- Make source, rate, effective date, eligibility, and material product conditions easy to inspect.
+- Identify meaningful published-rate changes and comparable alternatives.
+- Explain comparison results in plain language without inventing facts.
+- Provide auditable market data that can be corrected and refreshed.
+
+### 5. Non-goals
+
+- Personalized investment, legal, or tax advice.
+- Guarantees of rates, returns, eligibility, or product availability.
+- Automatic investment execution or bank account connectivity.
+- AI-generated market rates, product terms, rankings, or risk ratings.
+- Precise maturity-value calculations where the issuer's calculation method is not validated.
+- Corporate bond recommendations in the initial release.
+- Tax optimization using YieldFlow's simplified tax estimate.
+
+### 6. Users and primary journey
+
+**Primary user:** an authenticated portfolio owner researching alternatives for an investment approaching maturity.
+
+1. The user opens an upcoming maturity or chooses a comparison horizon.
+2. The user selects a desired term and any relevant eligibility criteria.
+3. YieldFlow retrieves market records that are verified, fresh, and comparable.
+4. YieldFlow displays a comparison with source links, dates, terms, and caveats.
+5. The user may request an AI explanation of the displayed comparison.
+6. The user verifies details with the issuer and independently decides what to do.
+
+Read-shared portfolio access does not imply consent to send portfolio context to an external AI service. AI explanations for shared portfolios must be disabled unless the portfolio owner has explicitly permitted this processing.
+
+### 7. Initial release scope
+
+#### In scope
+
+- A limited, approved set of bank fixed-deposit offers.
+- Rate records grouped by relevant tenure and customer eligibility conditions.
+- A controlled, reviewed data-entry or upload workflow with version history.
+- Comparisons associated with investments approaching maturity, initially within a configurable 90-day window.
+- A comparison view that distinguishes published rates from recorded investment rates.
+- Optional AI explanations based only on verified records selected by the application.
+- Administrative review, correction, superseding, and deactivation of market records.
+
+#### Later phases, subject to separate source and comparison design
+
+- Government small-savings products using official government publications.
+- Government securities or T-bills using appropriate official market data.
+- Rate-change alerts after data refresh operations are proven reliable.
+
+Do not include corporate bonds until credit risk, secondary-market pricing, liquidity, data licensing, and comparison methodology have been separately assessed.
+
+### 8. Market data requirements
+
+Each market record must preserve:
+
+- Institution and product identifier.
+- Product category and customer category, if applicable.
+- Tenure or tenure band.
+- Published annual rate and rate type.
+- Payout or compounding description, if provided by the source.
+- Minimum and maximum investment amount, if provided.
+- Eligibility and special-rate conditions.
+- Premature withdrawal or lock-in information, if provided.
+- Source name and exact URL.
+- Source effective date and retrieval/verification timestamp.
+- Verification status and reviewer or ingestion process.
+- Record version, active/superseded state, and expiry where known.
+
+#### Source policy
+
+- Prefer primary sources, such as an institution's official published-rate page or an official government publication.
+- Record the exact source URL and the date the source says the rate takes effect.
+- Do not silently substitute third-party comparison sites when a primary source is unavailable.
+- Unavailable, ambiguous, or conflicting terms must be marked for review, not inferred by AI.
+- Define a freshness threshold for each source before launch. Exclude stale records from current-opportunity results, while allowing them to be shown as historical when clearly labelled.
+- Do not assume a source offers an API or stable page format. Automated ingestion must detect format changes and stop publishing affected records until reviewed.
+
+For the MVP, reviewed manual entry or controlled upload is acceptable if automated collection is not reliable. Every update must retain the previous version and its provenance.
+
+### 9. Comparison rules
+
+The application must select comparable records and calculate differences; the AI model must not perform these tasks.
+
+- Match the user's selected term against published tenure bands using an approved, documented tolerance.
+- Match payout or compounding structure where known and material.
+- Apply eligibility filters only when the required information is available and appropriate to collect. Otherwise, label eligibility as unconfirmed or omit the offer.
+- Compare gross published annual rates only when the rate basis and product terms are sufficiently comparable.
+- Show differences in percentage points or basis points only for valid matches.
+- Do not calculate precise maturity proceeds unless the product formula is validated and the assumptions are visible.
+- Do not silently widen matching criteria to produce more results.
+- If no fresh, comparable offer exists, state that no suitable match was found.
+- Order results using transparent, deterministic criteria, including user-selected term and eligibility filters. Do not rank solely on headline rate.
+
+### 10. AI responsibilities and constraints
+
+AI may:
+
+- Explain why an offer matched the user's selected criteria.
+- Summarize differences among the verified records supplied to it.
+- Explain terms and caveats already present in those records.
+- Answer follow-up questions using only the supplied market facts.
+
+AI must not:
+
+- Search the open web or claim to know current rates from model memory.
+- Add unsupported rates, dates, eligibility, guarantees, or source citations.
+- Produce an opaque suitability score or tell the user what to buy.
+- Replace deterministic comparison or tax calculations.
+
+For AI explanations:
+
+- Call the existing AI Execution Platform from the YieldFlow server only; do not expose its consumer key in the browser.
+- Do not modify the `ai-execution-platform` repository as part of this program.
+- Send only the minimum context needed. Exclude account numbers, credentials, session data, and unnecessary personal details.
+- Reference supplied market-record identifiers and source links.
+- Validate structured output before display. If AI output is invalid or unavailable, retain the sourced comparison table and clearly omit the explanation.
+- Apply authentication, portfolio access checks, explicit opt-in, request limits, and cost controls.
+
+### 11. Functional requirements and acceptance criteria
+
+#### FR-1: View market offers for an upcoming maturity
+
+- The owner can request a comparison for a selected maturity, term, and supported eligibility profile.
+- Only records passing freshness, verification, and comparability checks appear as current comparable offers.
+- Every displayed offer includes its published rate, material conditions, source link, effective date, and verification time.
+- Stale, unverified, or conflicting records are not presented as current verified opportunities.
+- A no-match state explains that there are no suitable verified offers, rather than substituting non-comparable products.
+
+#### FR-2: Explain a comparison with AI
+
+- The user explicitly requests an AI explanation.
+- AI receives only selected, verified market records and minimal comparison context.
+- The explanation cites supplied record IDs or source links and cannot add unsupported market facts.
+- Invalid AI output or provider failure does not block the sourced comparison.
+- AI content is labelled as informational, not personalized investment or tax advice.
+
+#### FR-3: Maintain market records
+
+- Authorized operators can add, verify, supersede, and deactivate records.
+- Required provenance and effective-date fields are enforced.
+- Updating a record preserves its prior version.
+- Unverified records cannot appear in current-opportunity results.
+- Ingestion or source errors are visible and do not silently fall back to stale or fabricated data.
+
+#### FR-4: Enforce access and privacy
+
+- Server-side authorization is applied before retrieving portfolio-specific maturity information.
+- AI use is opt-in and follows the portfolio owner's disclosure preference.
+- Shared-portfolio guests cannot initiate AI processing unless owner permission allows it.
+- The AI-platform credential is held server-side only.
+- Requests are bounded, authenticated, and subject to rate and cost controls.
+
+### 12. Delivery phases
+
+#### Phase 0: Discovery and source approval
+
+- Approve the initial institutions and primary source pages.
+- Decide who verifies and updates records.
+- Set source-specific freshness thresholds.
+- Approve tenure tolerance, eligibility filters, and payout comparability rules.
+- Confirm privacy, consent, shared-portfolio, and legal-review requirements.
+
+#### Phase 1: Verified bank-FD dataset
+
+- Implement market records, provenance, versioning, and review states.
+- Start with a limited institution set and controlled, reviewed updates.
+- Confirm source quality and operating ownership before enabling user-facing comparisons.
+
+#### Phase 2: Maturity-linked comparisons
+
+- Add the comparison view for upcoming maturities.
+- Implement and test deterministic matching and rate-difference calculations.
+- Add stale, no-match, ineligible, and conflicting-data states.
+
+#### Phase 3: AI explanations
+
+- Add opt-in explanations using only records already selected by the comparison service.
+- Validate output and source references.
+- Add data minimization, rate limits, cost controls, and graceful degradation.
+
+#### Phase 4: Expand coverage
+
+- Assess each new product category independently.
+- Add alerts only after source freshness and operational ownership are demonstrated.
+
+### 13. Success measures
+
+- Share of displayed offers with complete, verifiable provenance.
+- Market-record freshness, correction rate, and source failure rate.
+- Share of comparison results passing defined like-for-like checks.
+- User engagement with source links and maturity comparisons.
+- User-reported usefulness, measured separately from investment outcomes.
+- AI explanation failure, unsupported-claim, and opt-out rates.
+- No unauthorized portfolio disclosure or automated investment action.
+
+### 14. Decisions required before implementation
+
+1. Which institutions and official sources are approved for the first release?
+2. Who owns review and updates, and how frequently will each source be checked?
+3. What tenure tolerance and payout rules define a comparable offer?
+4. Which eligibility information may be collected, and how are unknown eligibility cases handled?
+5. What freshness threshold suppresses an offer from current comparisons?
+6. Is AI processing permitted for a shared portfolio only after explicit owner consent?
+7. Who approves legal, privacy, and user-facing financial disclosures?
