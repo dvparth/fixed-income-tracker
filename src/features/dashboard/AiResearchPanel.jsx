@@ -1,5 +1,110 @@
 import { useState } from 'react'
 
+const renderInlineMarkdown = (text, keyPrefix) => {
+  const parts = String(text).split(/(\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|_[^_]+_)/g)
+  return parts.map((part, index) => {
+    const key = keyPrefix + '-' + index
+    if ((part.startsWith('**') && part.endsWith('**')) || (part.startsWith('__') && part.endsWith('__'))) {
+      return <strong key={key}>{part.slice(2, -2)}</strong>
+    }
+    if ((part.startsWith('*') && part.endsWith('*')) || (part.startsWith('_') && part.endsWith('_'))) {
+      return <em key={key}>{part.slice(1, -1)}</em>
+    }
+    return part
+  })
+}
+
+const isTableRow = (line) => /^\s*\|.*\|\s*$/.test(line)
+const splitTableRow = (line) => line.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim())
+const isTableDivider = (line) => isTableRow(line) && splitTableRow(line).every((cell) => /^:?-{3,}:?$/.test(cell))
+
+function ResearchMarkdown({ content }) {
+  const lines = String(content || '').replace(/\r\n?/g, '\n').split('\n')
+  const blocks = []
+  let index = 0
+
+  while (index < lines.length) {
+    const line = lines[index].trim()
+    if (!line) {
+      index += 1
+      continue
+    }
+
+    if (isTableRow(line) && index + 1 < lines.length && isTableDivider(lines[index + 1].trim())) {
+      const headers = splitTableRow(line)
+      index += 2
+      const rows = []
+      while (index < lines.length && isTableRow(lines[index].trim())) {
+        rows.push(splitTableRow(lines[index].trim()))
+        index += 1
+      }
+      blocks.push(
+        <div className="ai-research-table-wrap" key={blocks.length}>
+          <table className="ai-research-table">
+            <thead><tr>{headers.map((cell, cellIndex) => <th key={cellIndex}>{renderInlineMarkdown(cell, 'th-' + blocks.length + '-' + cellIndex)}</th>)}</tr></thead>
+            <tbody>
+              {rows.map((row, rowIndex) => (
+                <tr key={rowIndex}>
+                  {headers.map((_, cellIndex) => (
+                    <td key={cellIndex}>{renderInlineMarkdown(row[cellIndex] || '', 'td-' + blocks.length + '-' + rowIndex + '-' + cellIndex)}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      )
+      continue
+    }
+
+    const heading = line.match(/^(#{1,3})\s+(.+)$/)
+    if (heading) {
+      const level = heading[1].length
+      const Heading = level === 1 ? 'h3' : level === 2 ? 'h4' : 'h5'
+      blocks.push(<Heading key={blocks.length}>{renderInlineMarkdown(heading[2], 'heading-' + blocks.length)}</Heading>)
+      index += 1
+      continue
+    }
+
+    if (/^[-*]\s+/.test(line)) {
+      const items = []
+      while (index < lines.length && /^[-*]\s+/.test(lines[index].trim())) {
+        items.push(lines[index].trim().replace(/^[-*]\s+/, ''))
+        index += 1
+      }
+      blocks.push(<ul key={blocks.length}>{items.map((item, itemIndex) => <li key={itemIndex}>{renderInlineMarkdown(item, 'ul-' + blocks.length + '-' + itemIndex)}</li>)}</ul>)
+      continue
+    }
+
+    if (/^\d+[.)]\s+/.test(line)) {
+      const items = []
+      while (index < lines.length && /^\d+[.)]\s+/.test(lines[index].trim())) {
+        items.push(lines[index].trim().replace(/^\d+[.)]\s+/, ''))
+        index += 1
+      }
+      blocks.push(<ol key={blocks.length}>{items.map((item, itemIndex) => <li key={itemIndex}>{renderInlineMarkdown(item, 'ol-' + blocks.length + '-' + itemIndex)}</li>)}</ol>)
+      continue
+    }
+
+    const paragraph = [line]
+    index += 1
+    while (
+      index < lines.length &&
+      lines[index].trim() &&
+      !/^#{1,3}\s+/.test(lines[index].trim()) &&
+      !/^[-*]\s+/.test(lines[index].trim()) &&
+      !/^\d+[.)]\s+/.test(lines[index].trim()) &&
+      !(isTableRow(lines[index].trim()) && index + 1 < lines.length && isTableDivider(lines[index + 1].trim()))
+    ) {
+      paragraph.push(lines[index].trim())
+      index += 1
+    }
+    blocks.push(<p key={blocks.length}>{renderInlineMarkdown(paragraph.join(' '), 'p-' + blocks.length)}</p>)
+  }
+
+  return <div className="ai-research-markdown">{blocks}</div>
+}
+
 export default function AiResearchPanel({ ownerUserId }) {
   const [question, setQuestion] = useState('')
   const [reply, setReply] = useState('')
@@ -76,7 +181,7 @@ export default function AiResearchPanel({ ownerUserId }) {
             <strong>Research summary</strong>
             <span>{model}{generatedAt ? ` · ${new Date(generatedAt).toLocaleString()}` : ''}</span>
           </div>
-          <pre>{reply}</pre>
+          <ResearchMarkdown content={reply} />
           <p>For education only, not personalized investment, tax or legal advice. Verify time-sensitive facts with authoritative sources before acting.</p>
         </section>
       ) : null}
