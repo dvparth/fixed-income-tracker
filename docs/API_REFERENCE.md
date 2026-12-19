@@ -71,7 +71,7 @@ The update is partial but the stored complete investment must still have valid p
 
 - The calculation provider is the free LS Associates API at `https://ca.lsync.io/api/public/calc`. YieldFlow checks `GET /version` before calling `POST /income-tax` and only accepts a result whose selected FY and `verified` flag match.
 - The API receives only the selected FY, age, resident-individual assertion, regime, numeric income/deduction/HRA values, and the aggregate FY interest amount. It does not receive owner/holder names, PAN, account or certificate numbers, bank/branch names, investment IDs, or notes.
-- Closed investments remain in the local FY interest calculation unless archived/deleted. Investments maturing after the selected FY contribute only the selected-FY accrual through 31 March, not the entire maturity proceeds or future interest.
+- Closed investments remain in the local FY interest calculation unless archived/deleted. Investments maturing after the selected FY contribute only the selected-FY accrual through 31 March, not the entire maturity proceeds or future interest. The user selects accrual or cash/receipt basis; use the accounting method regularly followed for the relevant income head. The 1961 Act's section 145 permitted cash or mercantile accounting for income from other sources, and the corresponding provision is section 276 in the 2025 Act.
 - The provider currently marks FY 2026-27 rules provisional. YieldFlow returns the portfolio interest breakdown but does not display a tax amount for an unverified year.
 - Actual rupee TDS and advance-tax credits are not supported by the provider request. User-entered credits are displayed separately and are not transmitted to the provider; a TDS percentage is never treated as rupee tax paid.
 
