@@ -208,7 +208,7 @@ export default function MarketOpportunityManager() {
               <option value="">New product record</option>
               {updateCandidates.map((record) => (
                 <option value={record.recordId} key={record.recordId}>
-                  {record.productKey} · v{record.version} · {record.productName}
+                  {record.productKey} · v{record.version} · {record.verificationStatus} · {record.productName}
                 </option>
               ))}
             </select>
