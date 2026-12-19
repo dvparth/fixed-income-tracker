@@ -23,6 +23,15 @@ This reference reflects the route handlers and Zod schemas in `server/routes/` a
 | `GET /api/demo/portfolio` | Public when demo is enabled; demo rate limit applies. | `{ portfolio, deposits, masterData, salarySavings }`. | `404` when demo is disabled. Read-only snapshot. |
 | `GET /api/demo/tax-estimation?fy=YYYY-YY` | Public when demo is enabled; optional non-empty `fy` of at most 12 characters; demo rate limit applies. | Tax estimate `{ fy, ownerWiseSummary, consolidatedPortfolioSummary }`. | Disabled demo returns `404`. The FY parser is not a strict label validator; see [known limitations](./COMPLETE_APPLICATION_DOCUMENTATION.md#12-known-implementation-limitations-to-retain-visibly). |
 
+## AI research
+
+| Method and route | Access, parameters, and validation | Success | Errors and side effects |
+| --- | --- | --- | --- |
+| `GET /api/ai/health` | Public; no parameters. Proxies the configured AI platform's public `/health` endpoint with a short timeout. | `{ available, service }`. | Returns `503 { available: false }` when unconfigured, unreachable, or unhealthy. Used as a non-blocking startup warm-up. |
+| `POST /api/ai/investment-research?ownerUserId=...` | Signed-in session required; optional owner ID must resolve to an accessible portfolio. Strict JSON body: optional `question` string, max 500 characters. Eight requests per user/IP per 15 minutes. | `{ reply, provider, model, generatedAt, marketDataStatus }`. | Requires `SERVER_AI_PLATFORM_URL` and `SERVER_AI_PLATFORM_API_KEY`. Reads at most 150 active holdings and sends an explicit allowlist of investment facts; excludes account numbers, holder names, branch, notes, record IDs and funding links. No YieldFlow persistence. Returns 400 for empty portfolios, 429 when rate limited, and 502/504 for provider failures/timeouts. |
+
+AI platform credentials must remain server-side. The current Groq-backed execution service has no web search or live market-data feed; responses must disclose that current rates and trends could not be verified rather than presenting invented current facts. See [AI investment research configuration](../README.md#ai-investment-research-optional).
+
 ## Authentication
 
 | Method and route | Request | Success | Errors and side effects |
