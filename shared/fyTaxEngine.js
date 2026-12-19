@@ -155,8 +155,7 @@ const getFinancialYearLabelFromDate = (date) => {
 
 const isScssInvestment = (investment = {}) => {
   const type = normalizeText(investment.investmentType || investment.instrumentType)
-  return type === 'scss' || type === 'senior citizens savings scheme' ||
-    type === 'senior citizen savings scheme'
+  return /\\bscss\\b/.test(type) || /senior citizens? savings scheme/.test(type)
 }
 
 const getFirstWeekdayAfter = (date) => {
