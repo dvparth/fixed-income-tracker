@@ -1,3 +1,5 @@
+import MarketOpportunityManager from './MarketOpportunityManager.jsx'
+
 export default function AdminView({
   totalInvestments,
   onDownloadWorkbook,
@@ -43,6 +45,7 @@ export default function AdminView({
           </div>
         </div>
       </article>
+      <MarketOpportunityManager />
     </section>
   )
 }
