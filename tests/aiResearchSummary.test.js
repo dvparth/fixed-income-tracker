@@ -1,0 +1,124 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import { buildResearchPortfolioSummary } from '../server/routes/ai.js'
+
+test('builds a compact maturity and concentration summary without raw/private fields', () => {
+  const deposits = [
+    {
+      instrumentType: 'Bank FD',
+      principalAmount: 100000,
+      interestRate: 7.1,
+      maturityDate: '2027-01-15',
+      status: 'Active',
+      payoutMode: 'Cumulative',
+      tdsPercent: 10,
+      accountNumber: 'MUST_NOT_BE_INCLUDED',
+      holderName: 'MUST_NOT_BE_INCLUDED',
+      notes: 'MUST_NOT_BE_INCLUDED',
+    },
+    {
+      instrumentType: 'SCSS',
+      principalAmount: 200000,
+      interestRate: 8.2,
+      maturityDate: '2027-02-15',
+      status: 'Active',
+    },
+  ]
+
+  const summary = buildResearchPortfolioSummary(deposits, '2026-12-19')
+
+  assert.equal(summary.recordsAnalyzed, 2)
+  assert.equal(summary.totalPrincipalAmount, 300000)
+  assert.equal(summary.weightedAverageAnnualInterestRatePercent, 7.83)
+  assert.deepEqual(summary.upcomingMaturityLadder, [
+    { month: '2027-01', holdingCount: 1, principalAmount: 100000 },
+    { month: '2027-02', holdingCount: 1, principalAmount: 200000 },
+  ])
+  assert.equal(summary.instrumentBreakdown.length, 2)
+
+  const serialized = JSON.stringify(summary)
+  assert.equal(serialized.includes('MUST_NOT_BE_INCLUDED'), false)
+  assert.equal(serialized.includes('accountNumber'), false)
+  assert.equal(serialized.includes('holderName'), false)
+  assert.equal(serialized.includes('notes'), false)
+  assert.equal(serialized.includes('investmentDate'), false)
+})
+
+test('bounds maturity buckets, instrument categories, and representative holdings', () => {
+  const deposits = Array.from({ length: 30 }, (_, index) => {
+    const year = 2028 + Math.floor(index / 12)
+    const month = String((index % 12) + 1).padStart(2, '0')
+    return {
+      instrumentType: `Instrument-${index}`,
+      principalAmount: 1000 + index,
+      interestRate: 6 + index / 10,
+      maturityDate: `${year}-${month}-15`,
+    }
+  })
+
+  const summary = buildResearchPortfolioSummary(deposits)
+
+  assert.equal(summary.upcomingMaturityLadder.length, 19)
+  assert.equal(summary.upcomingMaturityLadder.at(-1).month, 'Later upcoming maturities (combined)')
+  assert.equal(summary.instrumentBreakdown.length, 13)
+  assert.equal(summary.largestHoldings.length, 8)
+  assert.equal(summary.upcomingMaturityLadder.reduce((sum, item) => sum + item.holdingCount, 0), 30)
+})
+
+test('handles invalid dates and non-numeric values safely', () => {
+  const summary = buildResearchPortfolioSummary([{
+    instrumentType: 'Unknown',
+    principalAmount: 'not-a-number',
+    interestRate: null,
+    maturityDate: 'not-a-date',
+  }])
+
+  assert.equal(summary.totalPrincipalAmount, 0)
+  assert.equal(summary.weightedAverageAnnualInterestRatePercent, null)
+  assert.equal(summary.holdingsWithoutMaturityDate, 1)
+  assert.deepEqual(summary.upcomingMaturityLadder, [])
+})
+
+
+test('separates future maturities from past-due and closed holdings', () => {
+  const summary = buildResearchPortfolioSummary([
+    {
+      instrumentType: 'Bank FD',
+      principalAmount: 100000,
+      interestRate: 7,
+      maturityDate: '2026-12-18',
+      status: 'Active',
+    },
+    {
+      instrumentType: 'Bank FD',
+      principalAmount: 200000,
+      interestRate: 7.2,
+      maturityDate: '2027-02-10',
+      status: 'Active',
+    },
+    {
+      instrumentType: 'SCSS',
+      principalAmount: 150000,
+      interestRate: 8.2,
+      maturityDate: '2027-01-01',
+      closureDate: '2026-08-01',
+      status: 'Closed',
+    },
+  ], '2026-12-19')
+
+  assert.equal(summary.asOfDate, '2026-12-19')
+  assert.deepEqual(summary.upcomingMaturityLadder, [
+    { month: '2027-02', holdingCount: 1, principalAmount: 200000 },
+  ])
+  assert.deepEqual(summary.pastMaturityNotMarkedClosed, {
+    holdingCount: 1,
+    principalAmount: 100000,
+  })
+  assert.deepEqual(summary.closedHoldings, {
+    holdingCount: 1,
+    principalAmount: 150000,
+  })
+  assert.equal(summary.activeHoldingsCount, 2)
+  assert.equal(summary.holdingsWithoutMaturityDate, 0)
+})
