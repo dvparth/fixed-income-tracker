@@ -153,6 +153,7 @@ const marketOpportunitySchema = new mongoose.Schema(
     productName: { type: String, required: true },
     instrumentType: { type: String, default: '' },
     rateType: { type: String, enum: ['published_rate', 'coupon_rate', 'yield_to_maturity', 'discount_yield'], required: true },
+    availabilityType: { type: String, enum: ['offer', 'market_observation', 'reference_yield'], required: true },
     annualRatePercent: { type: Number, required: true, min: 0, max: 100 },
     tenureMonths: { type: Number, default: null, min: 0 },
     maturityDate: { type: Date, default: null },
