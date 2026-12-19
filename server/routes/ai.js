@@ -251,6 +251,10 @@ export const registerAiRoutes = (app, dependencies) => {
     resolvePortfolioContext,
     validateRequest(z.object({ question: z.string().trim().max(500).optional() }).strict()),
     async (request, response) => {
+      if (!request.portfolioContext?.isOwner) {
+        response.status(403).json({ message: 'AI research is available only to the portfolio owner until explicit shared-portfolio consent is supported.' })
+        return
+      }
       if (!isConfigured(config)) {
         response.status(503).json({ message: 'AI research is not configured on the server.' })
         return
@@ -278,11 +282,6 @@ export const registerAiRoutes = (app, dependencies) => {
           response.status(400).json({ message: 'No investments match the requested research scope.' })
           return
         }
-        if (!request.portfolioContext.isOwner) {
-          response.status(403).json({ message: 'AI research is available only to the portfolio owner until explicit shared-portfolio consent is supported.' })
-          return
-        }
-
         const portfolioSummary = buildResearchPortfolioSummary(scopedDeposits)
         const marketRecords = MarketOpportunity
           ? await MarketOpportunity.find({ status: 'active' }).limit(500).lean()
@@ -321,7 +320,7 @@ export const registerAiRoutes = (app, dependencies) => {
           'Never treat tdsPercent as TDS deducted or tax paid. It is only a rate field; without a rupee TDS amount it cannot be used as a tax credit. Never assume principal amount is taxable income. Never assume a maturity date is the date interest becomes taxable.',
           'The asOfDate in the summary is the analysis date. Do not claim that maturity proceeds are taxable income; distinguish principal from interest. Do not assume closed holdings generated income in the requested year without period-specific interest data.',
           'Indian tax accuracy: distinguish interest income from capital gains and principal repayment. Do not call 54EC bond interest tax-exempt. Do not call NSC accrued interest tax-exempt. Tax treatment and deductions depend on applicable law, tax regime, and investor facts; do not give definitive personal tax advice.',
-          'Do not issue guaranteed-return claims or personalized buy/sell orders. Flag missing data rather than filling gaps. Never request or infer account numbers, holder identity, or confidential details.',
+          'Do not issue guaranteed-return claims or personalized buy/sell orders. Flag missing data rather than filling gaps. Never request or infer account numbers, holder identity, or confidential details. Government of India securities have sovereign credit characteristics but can lose market value if sold before maturity; SDLs are state-government borrowings and are not identical to central-government securities. Bank FD deposit insurance is limited and must be checked against current official DICGC rules; never imply that every rupee is insured. Corporate ratings are opinions and do not eliminate default, spread, or liquidity risk.',
           isTaxQuestion
             ? 'TAX QUESTION OUTPUT CONTRACT: answer only the tax question. Use exactly these headings: ## FY 2026-27 tax estimate; ## What can be estimated from this portfolio; ## Missing inputs for a reliable calculation; ## Next step. State the FY period as 1 April 2026 to 31 March 2027. Start with a direct conclusion on whether a rupee tax liability can be calculated from the supplied fields. The field illustrativeAnnualizedInterestPotential is strictly an illustrative full-year run-rate based on principal and stated annual rates; label it exactly as illustrative annualized interest potential, never as expected FY interest, FY taxable interest, or an income forecast. State its assumption that all included principal earns its stated rate for a full year. Do not use this figure to calculate or imply taxable income, tax payable, or a tax range. Without instrument-level FY-specific accrued/received interest data and relevant tax inputs, explicitly state that no rupee tax liability can be estimated. Show only calculations supported by supplied data. Explain that annualized interest potential is not the same as FY taxable interest. Explain that tax payable also needs the applicable tax regime/slab, other income, deductions, and actual rupee TDS amounts. Never infer TDS credits from a percentage. Keep under 220 words, use short bullets, and do not include generic portfolio commentary.'
             : 'GENERAL MARKET RESEARCH OUTPUT CONTRACT: return Markdown with exactly these headings: ## Market snapshot; ## Opportunities to investigate; ## Fit with your portfolio; ## Risks and verification. Analyse only the verified market opportunity records supplied in the user message. Do not invent or supplement rates, yields, issuers, ratings, maturity dates, eligibility, liquidity, availability, or source URLs from model memory. A coupon, published FD rate, discount yield, and yield to maturity are different measures and must not be compared as if equivalent. Do not rank products solely by headline rate or label any product universally best. Explain why each supplied record may be worth investigating, the material risks, and what the user must verify with the issuer. If no fresh verified records are supplied, state clearly that no current opportunities can be ranked from YieldFlow\'s verified dataset and do not fabricate examples. Keep under 300 words, use concise bullets, and avoid generic portfolio filler.',
