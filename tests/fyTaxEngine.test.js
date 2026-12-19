@@ -100,8 +100,12 @@ test('SCSS diagnostic exposes quarter calculations and recognizes the SCSS instr
     (quarter) => quarter.accrualFinancialYear === '2025-26',
   )
   assert.equal(selectedFYQuarters.length, 3)
-  assert.ok(selectedFYQuarters.every((quarter) => quarter.roundedQuarterInterest === 27750))
-  assert.equal(breakdown.estimatedTaxableInterest, 83250)
+  assert.equal(selectedFYQuarters[0].daysAccrued, 59)
+  assert.equal(selectedFYQuarters[0].daysInQuarter, 92)
+  assert.equal(selectedFYQuarters[0].roundedQuarterInterest, 17796)
+  assert.equal(selectedFYQuarters[1].roundedQuarterInterest, 27750)
+  assert.equal(selectedFYQuarters[2].roundedQuarterInterest, 27750)
+  assert.equal(breakdown.estimatedTaxableInterest, 73296)
 })
 
 test('Simple + At maturity compounds for row-19 style case', () => {
