@@ -4900,6 +4900,56 @@
   color: var(--text-muted);
   font-size: 0.76rem;
 }
+.ai-research-opportunities {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-color);
+}
+.ai-research-opportunity-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 10px;
+}
+.ai-research-opportunity {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  padding: 13px;
+  border: 1px solid var(--border-color);
+  border-radius: 11px;
+  background: var(--card-bg);
+}
+.ai-research-opportunity-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ai-research-opportunity-heading > div {
+  display: grid;
+  gap: 3px;
+}
+.ai-research-opportunity-heading > div span,
+.ai-research-opportunity > p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+.ai-research-opportunity-heading > strong {
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.ai-research-opportunity a {
+  width: fit-content;
+  color: var(--accent-color);
+  font-size: 0.8rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
 .ai-research-markdown {
   min-width: 0;
   color: var(--text-primary);
