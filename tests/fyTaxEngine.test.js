@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   calculateFinancialYearInterestAccruals,
   estimateInvestmentTaxView,
+  generateOwnerWiseFYTaxSummary,
   normalizeInterestAccrualConfig,
   parseFinancialYearLabel,
 } from '../shared/fyTaxEngine.js'
@@ -381,4 +382,47 @@ test('Investments maturing in the next FY contribute selected-FY accrual up to 3
   assert.ok(breakdown.estimatedTaxableInterest > 0)
   assert.ok(breakdown.estimatedTaxableInterest < 200000 * 0.0725)
   assert.equal(breakdown.maturityDate, '2026-07-01')
+})
+
+
+test('Owner FY summary retains closed holdings and future maturities in the same interest rollup', () => {
+  const summary = generateOwnerWiseFYTaxSummary(
+    [
+      {
+        id: 'closed-fd',
+        ownerId: 'owner-1',
+        ownerName: 'Owner One',
+        principal: 100000,
+        annualRate: 0.07,
+        valueDate: '2025-04-01',
+        maturityDate: '2026-01-01',
+        closureDate: '2026-01-01',
+        maturityBeforeTax: 110000,
+        status: 'Closed',
+        interestCalculationFrequency: 'Quarterly',
+        interestPayoutFrequency: 'At maturity',
+      },
+      {
+        id: 'next-fy-fd',
+        ownerId: 'owner-1',
+        ownerName: 'Owner One',
+        principal: 200000,
+        annualRate: 0.0725,
+        valueDate: '2025-10-01',
+        maturityDate: '2026-07-01',
+        status: 'Open',
+        interestCalculationFrequency: 'Quarterly',
+        interestPayoutFrequency: 'At maturity',
+      },
+    ],
+    '2025-26',
+  )
+
+  assert.equal(summary.ownerWiseSummary.length, 1)
+  assert.equal(summary.ownerWiseSummary[0].investmentCount, 2)
+  assert.deepEqual(
+    summary.ownerWiseSummary[0].investmentBreakdown.map((item) => item.status).sort(),
+    ['Closed', 'Open'],
+  )
+  assert.ok(summary.ownerWiseSummary[0].totalEstimatedTaxableInterest > 10000)
 })
