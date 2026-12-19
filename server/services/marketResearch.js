@@ -51,6 +51,7 @@ export const buildCurrentMarketOpportunitySet = (records, asOf = new Date()) => 
       productName: String(record.productName || ''),
       instrumentType: String(record.instrumentType || ''),
       rateType: record.rateType,
+      availabilityType: record.availabilityType,
       annualRatePercent: Number(record.annualRatePercent),
       tenureMonths: record.tenureMonths != null && Number.isFinite(Number(record.tenureMonths)) ? Number(record.tenureMonths) : null,
       maturityDate: validDate(record.maturityDate)?.toISOString().slice(0, 10) || null,
