@@ -5,7 +5,6 @@ export const OWNER_TYPE_OPTIONS = [
   'Spouse',
   'Parent',
   'Child',
-  'HUF',
   'Joint',
   'Other',
 ]
