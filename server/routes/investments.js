@@ -355,180 +355,196 @@ export const registerInvestmentRoutes = (app, dependencies) => {
       return
     }
 
-    const session = await mongoose.startSession()
     let savedParent
     let savedSuccessor
-    try {
-      await session.withTransaction(async () => {
-        await lockPortfolioForMutation(ownerUserId, session)
+    const runRenewal = async (session) => {
+      if (session) await lockPortfolioForMutation(ownerUserId, session)
+      const withSession = (query) => session ? query.session(session) : query
 
-        // All state-dependent checks happen after the owner lock is held. Salary
-        // writes, renewals, imports, and other portfolio mutations use this lock.
-        const currentParent = await Deposit.findOne(
-          buildUpdateQuery(parentInvestmentId, ownerUserId),
-        ).session(session).lean()
-        if (!currentParent) {
-          const missing = new Error('Investment not found.')
-          missing.statusCode = 404
-          throw missing
-        }
-        if (String(currentParent.status || '').toLowerCase() === 'closed') {
-          const conflict = new Error('A closed investment cannot be renewed again.')
-          conflict.statusCode = 409
-          throw conflict
-        }
+      // Re-read every state-dependent input after acquiring the owner lock.
+      const currentParent = await withSession(Deposit.findOne(
+        buildUpdateQuery(parentInvestmentId, ownerUserId),
+      )).lean()
+      if (!currentParent) {
+        const missing = new Error('Investment not found.')
+        missing.statusCode = 404
+        throw missing
+      }
+      if (String(currentParent.status || '').toLowerCase() === 'closed') {
+        const conflict = new Error('A closed investment cannot be renewed again.')
+        conflict.statusCode = 409
+        throw conflict
+      }
 
-        const transactionClosedInvestment = { ...closedInvestment }
-        for (const field of ['parentInvestmentId', 'srNo']) {
-          if (currentParent[field] === undefined || currentParent[field] === null) {
-            delete transactionClosedInvestment[field]
-          } else {
-            transactionClosedInvestment[field] = currentParent[field]
-          }
+      const transactionClosedInvestment = { ...closedInvestment }
+      for (const field of ['parentInvestmentId', 'srNo']) {
+        if (currentParent[field] === undefined || currentParent[field] === null) {
+          delete transactionClosedInvestment[field]
+        } else {
+          transactionClosedInvestment[field] = currentParent[field]
         }
+      }
 
-        const portfolioInvestments = (
-          await Deposit.find({ ownerUserId }).session(session).lean()
-        ).map(normalizeDepositDoc)
-        const savings = await SalarySaving.find({ ownerUserId }).session(session).lean()
-        const investmentById = new Map(portfolioInvestments.map((investment) => [investment.id, investment]))
-        const projectedRenewalPortfolio = portfolioInvestments.map((deposit) =>
-          String(deposit.id) === String(parentInvestmentId)
-            ? { ...deposit, ...transactionClosedInvestment, ownerUserId, id: parentInvestmentId }
-            : deposit,
-        )
-        projectedRenewalPortfolio.push({
-          ...successorInvestment,
-          ownerUserId,
-          id: successorInvestment.id,
-          parentInvestmentId,
-        })
-        const renewalCashValidation = validatePortfolioCashIntegrity({
-          deposits: projectedRenewalPortfolio,
-          ownerUserId,
-        })
-        if (!renewalCashValidation.valid) {
-          const invalid = new Error('Cash allocation validation failed')
+      const portfolioInvestments = (
+        await withSession(Deposit.find({ ownerUserId })).lean()
+      ).map(normalizeDepositDoc)
+      const savings = await withSession(SalarySaving.find({ ownerUserId })).lean()
+      const investmentById = new Map(portfolioInvestments.map((investment) => [investment.id, investment]))
+      const projectedRenewalPortfolio = portfolioInvestments.map((deposit) =>
+        String(deposit.id) === String(parentInvestmentId)
+          ? { ...deposit, ...transactionClosedInvestment, ownerUserId, id: parentInvestmentId }
+          : deposit,
+      )
+      projectedRenewalPortfolio.push({
+        ...successorInvestment,
+        ownerUserId,
+        id: successorInvestment.id,
+        parentInvestmentId,
+      })
+      const renewalCashValidation = validatePortfolioCashIntegrity({
+        deposits: projectedRenewalPortfolio,
+        ownerUserId,
+      })
+      if (!renewalCashValidation.valid) {
+        const invalid = new Error('Cash allocation validation failed')
+        invalid.statusCode = 400
+        invalid.issues = renewalCashValidation.issues
+        throw invalid
+      }
+
+      const linkedBySavingId = new Map()
+      savings.forEach((saving) => {
+        const linkedAmount = (saving.investmentAllocations || [])
+          .filter((link) => link.investmentId === parentInvestmentId && !link.isHistorical)
+          .reduce((sum, link) => sum + Number(link.amount || 0), 0)
+        if (linkedAmount > 0) linkedBySavingId.set(saving.id, { saving, linkedAmount })
+      })
+
+      for (const allocation of requestedAllocations) {
+        if (allocation.amount === 0) continue
+        const source = linkedBySavingId.get(allocation.salarySavingId)
+        if (!source) {
+          const invalid = new Error('Salary allocations must come from salary months linked to the parent investment.')
           invalid.statusCode = 400
-          invalid.issues = renewalCashValidation.issues
           throw invalid
         }
-
-        const linkedBySavingId = new Map()
-        savings.forEach((saving) => {
-          const linkedAmount = (saving.investmentAllocations || [])
-            .filter((link) => link.investmentId === parentInvestmentId && !link.isHistorical)
-            .reduce((sum, link) => sum + Number(link.amount || 0), 0)
-          if (linkedAmount > 0) linkedBySavingId.set(saving.id, { saving, linkedAmount })
-        })
-
-        for (const allocation of requestedAllocations) {
-          if (allocation.amount === 0) continue
-          const source = linkedBySavingId.get(allocation.salarySavingId)
-          if (!source) {
-            const invalid = new Error('Salary allocations must come from salary months linked to the parent investment.')
-            invalid.statusCode = 400
-            throw invalid
-          }
-          if (allocation.amount > source.linkedAmount + 0.0001) {
-            const invalid = new Error(`Salary allocation for ${source.saving.salaryMonth} cannot exceed its amount linked to the parent investment (${source.linkedAmount}).`)
-            invalid.statusCode = 400
-            throw invalid
-          }
-          const otherActiveAmount = (source.saving.investmentAllocations || [])
-            .filter((link) => {
-              const linkedInvestment = investmentById.get(link.investmentId)
-              return link.investmentId !== parentInvestmentId &&
-                !link.isHistorical &&
-                linkedInvestment &&
-                String(linkedInvestment.status || '').toLowerCase() !== 'closed'
-            })
-            .reduce((sum, link) => sum + Number(link.amount || 0), 0)
-          const unavailableAmount = (source.saving.unavailable || [])
-            .reduce((sum, item) => sum + Number(item.amount || 0), 0)
-          if (otherActiveAmount + unavailableAmount + allocation.amount > Number(source.saving.amount || 0) + 0.0001) {
-            const invalid = new Error(`Salary allocations for ${source.saving.salaryMonth} exceed its target amount.`)
-            invalid.statusCode = 400
-            throw invalid
-          }
+        if (allocation.amount > source.linkedAmount + 0.0001) {
+          const invalid = new Error(`Salary allocation for ${source.saving.salaryMonth} cannot exceed its amount linked to the parent investment (${source.linkedAmount}).`)
+          invalid.statusCode = 400
+          throw invalid
         }
+        const otherActiveAmount = (source.saving.investmentAllocations || [])
+          .filter((link) => {
+            const linkedInvestment = investmentById.get(link.investmentId)
+            return link.investmentId !== parentInvestmentId &&
+              !link.isHistorical &&
+              linkedInvestment &&
+              String(linkedInvestment.status || '').toLowerCase() !== 'closed'
+          })
+          .reduce((sum, link) => sum + Number(link.amount || 0), 0)
+        const unavailableAmount = (source.saving.unavailable || [])
+          .reduce((sum, item) => sum + Number(item.amount || 0), 0)
+        if (otherActiveAmount + unavailableAmount + allocation.amount > Number(source.saving.amount || 0) + 0.0001) {
+          const invalid = new Error(`Salary allocations for ${source.saving.salaryMonth} exceed its target amount.`)
+          invalid.statusCode = 400
+          throw invalid
+        }
+      }
 
-        savedParent = await Deposit.findOneAndUpdate(
-          buildUpdateQuery(parentInvestmentId, ownerUserId),
+      const saved = await Deposit.findOneAndUpdate(
+        {
+          ...buildUpdateQuery(parentInvestmentId, ownerUserId),
+          status: { $ne: 'Closed' },
+        },
+        {
+          ...transactionClosedInvestment,
+          ownerUserId,
+          updatedByUserId: request.sessionUser.id,
+        },
+        { returnDocument: 'after', upsert: false, ...(session ? { session } : {}) },
+      ).lean()
+      savedParent = saved
+      if (!savedParent) {
+        const conflict = new Error('The parent investment was changed before renewal.')
+        conflict.statusCode = 409
+        throw conflict
+      }
+
+      const [createdSuccessor] = await Deposit.create([{
+        ...successorInvestment,
+        ownerUserId,
+        createdByUserId: request.sessionUser.id,
+        updatedByUserId: request.sessionUser.id,
+      }], session ? { session } : {})
+      savedSuccessor = normalizeDepositDoc(createdSuccessor.toObject())
+
+      for (const allocation of requestedAllocations) {
+        if (allocation.amount <= 0) continue
+        const source = linkedBySavingId.get(allocation.salarySavingId)
+        const updatedSaving = await SalarySaving.findOneAndUpdate(
           {
-            ...transactionClosedInvestment,
+            id: allocation.salarySavingId,
             ownerUserId,
+            investmentAllocations: {
+              $elemMatch: {
+                investmentId: parentInvestmentId,
+                isHistorical: { $ne: true },
+              },
+            },
+          },
+          {
+            $push: {
+              investmentAllocations: {
+                id: crypto.randomUUID(),
+                investmentId: savedSuccessor.id,
+                amount: allocation.amount,
+              },
+            },
             updatedByUserId: request.sessionUser.id,
           },
-          { returnDocument: 'after', upsert: false, session },
+          { returnDocument: 'after', ...(session ? { session } : {}) },
         ).lean()
-        if (!savedParent) {
-          const conflict = new Error('The parent investment was changed before renewal.')
+        if (!updatedSaving || !source) {
+          const conflict = new Error(`Salary month ${source?.saving.salaryMonth || allocation.salarySavingId} changed before renewal.`)
           conflict.statusCode = 409
           throw conflict
         }
+      }
 
-        const [createdSuccessor] = await Deposit.create([{
-          ...successorInvestment,
-          ownerUserId,
-          createdByUserId: request.sessionUser.id,
-          updatedByUserId: request.sessionUser.id,
-        }], { session })
-        savedSuccessor = normalizeDepositDoc(createdSuccessor.toObject())
-
-        for (const allocation of requestedAllocations) {
-          if (allocation.amount <= 0) continue
-          const source = linkedBySavingId.get(allocation.salarySavingId)
-          const updatedSaving = await SalarySaving.findOneAndUpdate(
-            {
-              id: allocation.salarySavingId,
-              ownerUserId,
-              investmentAllocations: {
-                $elemMatch: {
-                  investmentId: parentInvestmentId,
-                  isHistorical: { $ne: true },
-                },
-              },
-            },
-            {
-              $push: {
-                investmentAllocations: {
-                  id: crypto.randomUUID(),
-                  investmentId: savedSuccessor.id,
-                  amount: allocation.amount,
-                },
-              },
-              updatedByUserId: request.sessionUser.id,
-            },
-            { returnDocument: 'after', session },
-          ).lean()
-          if (!updatedSaving || !source) {
-            const conflict = new Error(`Salary month ${source?.saving.salaryMonth || allocation.salarySavingId} changed before renewal.`)
-            conflict.statusCode = 409
-            throw conflict
-          }
-        }
-
-        await writeAdminAuditLog({
-          actor: request.sessionUser,
-          action: 'admin.investment.update',
-          targetType: 'investment',
-          targetRecordId: parentInvestmentId,
-          targetOwnerUserId: ownerUserId,
-          before: normalizeDepositDoc(currentParent),
-          after: normalizeDepositDoc(savedParent),
-          session,
-        })
-        await writeAdminAuditLog({
-          actor: request.sessionUser,
-          action: 'admin.investment.create',
-          targetType: 'investment',
-          targetRecordId: savedSuccessor.id,
-          targetOwnerUserId: ownerUserId,
-          after: savedSuccessor,
-          session,
-        })
+      await writeAdminAuditLog({
+        actor: request.sessionUser,
+        action: 'admin.investment.update',
+        targetType: 'investment',
+        targetRecordId: parentInvestmentId,
+        targetOwnerUserId: ownerUserId,
+        before: normalizeDepositDoc(currentParent),
+        after: normalizeDepositDoc(savedParent),
+        ...(session ? { session } : {}),
       })
+      await writeAdminAuditLog({
+        actor: request.sessionUser,
+        action: 'admin.investment.create',
+        targetType: 'investment',
+        targetRecordId: savedSuccessor.id,
+        targetOwnerUserId: ownerUserId,
+        after: savedSuccessor,
+        ...(session ? { session } : {}),
+      })
+    }
+
+    try {
+      if (mongoose.connection.readyState === 1) {
+        const session = await mongoose.startSession()
+        try {
+          await session.withTransaction(() => runRenewal(session))
+        } finally {
+          await session.endSession()
+        }
+      } else {
+        // Test/degraded fallback: state is revalidated, but no cross-request
+        // serialization guarantee exists without a transaction-capable MongoDB.
+        await runRenewal(null)
+      }
     } catch (error) {
       if ([400, 404, 409].includes(error?.statusCode)) {
         response.status(error.statusCode).json({
@@ -539,8 +555,6 @@ export const registerInvestmentRoutes = (app, dependencies) => {
         return
       }
       throw error
-    } finally {
-      await session.endSession()
     }
 
     response.status(201).json({
@@ -551,78 +565,89 @@ export const registerInvestmentRoutes = (app, dependencies) => {
 
   app.post('/api/deposits/:id/archive', writeRateLimiter, requireAuth, validateRequest(idParamSchema, 'params'), validateRequest(ownerScopedQuerySchema, 'query'), resolvePortfolioContext, requirePortfolioWriteAccess, async (request, response) => {
     const ownerUserId = request.portfolioContext.ownerUserId
-    const session = await mongoose.startSession()
     let archivedResult
-    try {
-      await session.withTransaction(async () => {
-        await lockPortfolioForMutation(ownerUserId, session)
-        const existing = await Deposit.findOne(
-          buildUpdateQuery(request.params.id, ownerUserId),
-        ).session(session).lean()
+    const runArchive = async (session) => {
+      if (session) await lockPortfolioForMutation(ownerUserId, session)
+      const withSession = (query) => session ? query.session(session) : query
+      const existing = await withSession(Deposit.findOne(
+        buildUpdateQuery(request.params.id, ownerUserId),
+      )).lean()
 
-        if (!existing) {
-          const missing = new Error('Deposit not found')
-          missing.statusCode = 404
-          throw missing
-        }
+      if (!existing) {
+        const missing = new Error('Deposit not found')
+        missing.statusCode = 404
+        throw missing
+      }
 
-        const normalizedExisting = normalizeDepositDoc(existing)
-        if (normalizedExisting.isDeleted) {
-          archivedResult = normalizedExisting
-          return
-        }
+      const normalizedExisting = normalizeDepositDoc(existing)
+      if (normalizedExisting.isDeleted) {
+        archivedResult = normalizedExisting
+        return
+      }
 
-        const salaryLinks = await SalarySaving.find({
-          ownerUserId,
-          'investmentAllocations.investmentId': request.params.id,
-        }).session(session).lean()
-        if (salaryLinks.length > 0) {
-          const conflict = new Error('Cannot archive this investment while it is linked to salary savings. Remove or reassign the salary link first.')
-          conflict.statusCode = 409
-          throw conflict
-        }
+      const salaryLinks = await withSession(SalarySaving.find({
+        ownerUserId,
+        'investmentAllocations.investmentId': request.params.id,
+      })).lean()
+      if (salaryLinks.length > 0) {
+        const conflict = new Error('Cannot archive this investment while it is linked to salary savings. Remove or reassign the salary link first.')
+        conflict.statusCode = 409
+        throw conflict
+      }
 
-        const ownerDeposits = (
-          await Deposit.find({ ownerUserId }).session(session).lean()
-        ).map(normalizeDepositDoc)
-        const dependents = getArchiveDependents(normalizedExisting, ownerDeposits)
-        if (dependents.length > 0) {
-          const dependentLabels = dependents
-            .map((deposit) => deposit.accountNumber || deposit.bankName || deposit.id)
-            .join(', ')
-          const conflict = new Error(`Cannot archive this investment because it is still used as a funding source by: ${dependentLabels}`)
-          conflict.statusCode = 409
-          conflict.dependents = dependents
-          throw conflict
-        }
+      const ownerDeposits = (
+        await withSession(Deposit.find({ ownerUserId })).lean()
+      ).map(normalizeDepositDoc)
+      const dependents = getArchiveDependents(normalizedExisting, ownerDeposits)
+      if (dependents.length > 0) {
+        const dependentLabels = dependents
+          .map((deposit) => deposit.accountNumber || deposit.bankName || deposit.id)
+          .join(', ')
+        const conflict = new Error(`Cannot archive this investment because it is still used as a funding source by: ${dependentLabels}`)
+        conflict.statusCode = 409
+        conflict.dependents = dependents
+        throw conflict
+      }
 
-        const archived = await Deposit.findOneAndUpdate(
-          buildUpdateQuery(request.params.id, ownerUserId),
-          {
-            isDeleted: true,
-            deletedAt: new Date().toISOString(),
-            updatedByUserId: request.sessionUser.id,
-          },
-          { returnDocument: 'after', upsert: false, session },
-        ).lean()
-        if (!archived) {
-          const missing = new Error('Deposit not found')
-          missing.statusCode = 404
-          throw missing
-        }
-        archivedResult = normalizeDepositDoc(archived)
+      const archived = await Deposit.findOneAndUpdate(
+        buildUpdateQuery(request.params.id, ownerUserId),
+        {
+          isDeleted: true,
+          deletedAt: new Date().toISOString(),
+          updatedByUserId: request.sessionUser.id,
+        },
+        { returnDocument: 'after', upsert: false, ...(session ? { session } : {}) },
+      ).lean()
+      if (!archived) {
+        const missing = new Error('Deposit not found')
+        missing.statusCode = 404
+        throw missing
+      }
+      archivedResult = normalizeDepositDoc(archived)
 
-        await writeAdminAuditLog({
-          actor: request.sessionUser,
-          action: 'admin.investment.archive',
-          targetType: 'investment',
-          targetRecordId: request.params.id,
-          targetOwnerUserId: ownerUserId,
-          before: normalizedExisting,
-          after: archivedResult,
-          session,
-        })
+      await writeAdminAuditLog({
+        actor: request.sessionUser,
+        action: 'admin.investment.archive',
+        targetType: 'investment',
+        targetRecordId: request.params.id,
+        targetOwnerUserId: ownerUserId,
+        before: normalizedExisting,
+        after: archivedResult,
+        ...(session ? { session } : {}),
       })
+    }
+
+    try {
+      if (mongoose.connection.readyState === 1) {
+        const session = await mongoose.startSession()
+        try {
+          await session.withTransaction(() => runArchive(session))
+        } finally {
+          await session.endSession()
+        }
+      } else {
+        await runArchive(null)
+      }
     } catch (error) {
       if ([404, 409].includes(error?.statusCode)) {
         response.status(error.statusCode).json({
@@ -633,8 +658,6 @@ export const registerInvestmentRoutes = (app, dependencies) => {
         return
       }
       throw error
-    } finally {
-      await session.endSession()
     }
 
     response.json(archivedResult)
