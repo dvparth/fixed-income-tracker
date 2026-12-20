@@ -66,13 +66,18 @@ export const createBackupEncryptionService = ({
         error.statusCode = 500
         throw error
       }
-      return decryptGcm({
-        key: masterKey,
-        ciphertext: Buffer.from(existing.encryptedKey, 'base64'),
-        iv: Buffer.from(existing.iv, 'base64'),
-        authTag: Buffer.from(existing.authTag, 'base64'),
-        additionalData: `${KEY_WRAP_AAD_PREFIX}${ownerId}`,
-      })
+      try {
+        return decryptGcm({
+          key: masterKey,
+          ciphertext: Buffer.from(existing.encryptedKey, 'base64'),
+          iv: Buffer.from(existing.iv, 'base64'),
+          authTag: Buffer.from(existing.authTag, 'base64'),
+          additionalData: `${KEY_WRAP_AAD_PREFIX}${ownerId}`,
+        })
+      } catch (error) {
+        error.statusCode = 500
+        throw error
+      }
     }
 
     const dataKey = randomBytes(KEY_BYTES)
@@ -108,13 +113,18 @@ export const createBackupEncryptionService = ({
         error.statusCode = 500
         throw error
       }
-      return decryptGcm({
-        key: masterKey,
-        ciphertext: Buffer.from(racedRecord.encryptedKey, 'base64'),
-        iv: Buffer.from(racedRecord.iv, 'base64'),
-        authTag: Buffer.from(racedRecord.authTag, 'base64'),
-        additionalData: `${KEY_WRAP_AAD_PREFIX}${ownerId}`,
-      })
+      try {
+        return decryptGcm({
+          key: masterKey,
+          ciphertext: Buffer.from(racedRecord.encryptedKey, 'base64'),
+          iv: Buffer.from(racedRecord.iv, 'base64'),
+          authTag: Buffer.from(racedRecord.authTag, 'base64'),
+          additionalData: `${KEY_WRAP_AAD_PREFIX}${ownerId}`,
+        })
+      } catch (unwrapError) {
+        unwrapError.statusCode = 500
+        throw unwrapError
+      }
     }
   }
 
@@ -139,13 +149,18 @@ export const createBackupEncryptionService = ({
       error.statusCode = 500
       throw error
     }
-    return decryptGcm({
-      key: masterKey,
-      ciphertext: Buffer.from(existing.encryptedKey, 'base64'),
-      iv: Buffer.from(existing.iv, 'base64'),
-      authTag: Buffer.from(existing.authTag, 'base64'),
-      additionalData: `${KEY_WRAP_AAD_PREFIX}${ownerId}`,
-    })
+    try {
+      return decryptGcm({
+        key: masterKey,
+        ciphertext: Buffer.from(existing.encryptedKey, 'base64'),
+        iv: Buffer.from(existing.iv, 'base64'),
+        authTag: Buffer.from(existing.authTag, 'base64'),
+        additionalData: `${KEY_WRAP_AAD_PREFIX}${ownerId}`,
+      })
+    } catch (error) {
+      error.statusCode = 500
+      throw error
+    }
   }
 
   const encryptBackupBuffer = async (workbookBuffer, ownerUserId) => {
