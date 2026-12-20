@@ -104,11 +104,7 @@ export const registerInvestmentImportRoutes = (app, dependencies) => {
         return
       }
 
-      const highestSrNo = existingDeposits.reduce((max, deposit) => {
-        const srNo = Number(deposit.srNo)
-        return Number.isFinite(srNo) ? Math.max(max, srNo) : max
-      }, 0)
-
+      let confirmedMasterChanges = masterChanges
       const session = await mongoose.startSession()
 
       try {
@@ -116,7 +112,57 @@ export const registerInvestmentImportRoutes = (app, dependencies) => {
 
         await session.withTransaction(async () => {
           await lockPortfolioForMutation(request.portfolioContext.ownerUserId, session)
-          const nextMasterData = mergeMasterDataForImport(masterData, masterChanges)
+
+          // Duplicate identity validation must use the portfolio snapshot protected
+          // by the same mutation guard as the inserts below.
+          const currentDeposits = (
+            await Deposit.find({ ownerUserId: request.portfolioContext.ownerUserId })
+              .session(session)
+              .lean()
+          ).map(normalizeDepositDoc)
+          const currentValidation = validateAndNormalizeImportRows({
+            rows,
+            existingDeposits: currentDeposits,
+          })
+          const currentRowErrors = [
+            ...currentValidation.errors.map((message) => ({
+              rowNumber: null,
+              messages: [message],
+            })),
+            ...currentValidation.rows
+              .filter((row) => row.errors.length > 0)
+              .map((row) => ({
+                rowNumber: row.rowNumber,
+                messages: row.errors,
+              })),
+          ]
+
+          if (currentRowErrors.length > 0) {
+            const preview = {
+              dryRun: false,
+              parsedRowCount: rows.length,
+              validRowCount: currentValidation.validRows.length,
+              hasErrors: true,
+              rowErrors: currentRowErrors,
+              previewRows: currentValidation.rows.map((row) => ({
+                rowNumber: row.rowNumber,
+                errors: row.errors,
+                investment: row.normalized,
+              })),
+              masterChanges,
+            }
+            throw Object.assign(new Error('The destination portfolio changed; review the updated import preview.'), {
+              statusCode: 422,
+              responseBody: preview,
+            })
+          }
+
+          const highestSrNo = currentDeposits.reduce((max, deposit) => {
+            const srNo = Number(deposit.srNo)
+            return Number.isFinite(srNo) ? Math.max(max, srNo) : max
+          }, 0)
+          confirmedMasterChanges = buildImportMasterChanges(currentValidation.validRows, masterData)
+          const nextMasterData = mergeMasterDataForImport(masterData, confirmedMasterChanges)
 
           await MasterData.findOneAndUpdate(
             { ownerUserId: request.portfolioContext.ownerUserId },
@@ -127,7 +173,7 @@ export const registerInvestmentImportRoutes = (app, dependencies) => {
             { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true, session },
           ).lean()
 
-          const investmentDocuments = validation.validRows.map((row, index) => ({
+          const investmentDocuments = currentValidation.validRows.map((row, index) => ({
             id: `fd-${Date.now()}-${crypto.randomBytes(3).toString('hex')}-${index}`,
             srNo: highestSrNo + index + 1,
             bankName: row.bankName,
@@ -173,7 +219,7 @@ export const registerInvestmentImportRoutes = (app, dependencies) => {
               targetOwnerUserId: request.portfolioContext.ownerUserId,
               after: nextMasterData,
               metadata: {
-                createdValues: masterChanges,
+                createdValues: confirmedMasterChanges,
               },
               session,
               operationKey: `investment-import:master:${request.requestId}`,
@@ -187,7 +233,7 @@ export const registerInvestmentImportRoutes = (app, dependencies) => {
               targetOwnerUserId: request.portfolioContext.ownerUserId,
               metadata: {
                 importedCount: created.length,
-                createdValues: masterChanges,
+                createdValues: confirmedMasterChanges,
                 fileName: request.file.originalname,
               },
               session,
@@ -198,9 +244,15 @@ export const registerInvestmentImportRoutes = (app, dependencies) => {
 
         response.json({
           importedCount: createdCount,
-          masterChanges,
+          masterChanges: confirmedMasterChanges,
           message: `${createdCount} investments imported successfully.`,
         })
+      } catch (error) {
+        if (error?.statusCode === 422 && error.responseBody) {
+          response.status(422).json(error.responseBody)
+          return
+        }
+        throw error
       } finally {
         await session.endSession()
       }
