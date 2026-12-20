@@ -70,6 +70,23 @@ test('uses a different data key for each user and blocks cross-owner restore by 
   assert.equal(adminRestore.sourceOwnerUserId, 'owner-a')
 })
 
+test('handles simultaneous first backups for the same user without splitting keys', async () => {
+  records.clear()
+  const [first, second] = await Promise.all([
+    service.encryptBackupBuffer(Buffer.from('first workbook'), 'owner-race'),
+    service.encryptBackupBuffer(Buffer.from('second workbook'), 'owner-race'),
+  ])
+  assert.equal(records.size, 1)
+  assert.deepEqual(
+    (await service.decryptBackupBuffer(first, 'owner-race')).workbookBuffer,
+    Buffer.from('first workbook'),
+  )
+  assert.deepEqual(
+    (await service.decryptBackupBuffer(second, 'owner-race')).workbookBuffer,
+    Buffer.from('second workbook'),
+  )
+})
+
 test('rejects tampered, truncated, and unsupported encrypted backup files', async () => {
   records.clear()
   const encrypted = await service.encryptBackupBuffer(Buffer.from('workbook'), 'owner-a')
