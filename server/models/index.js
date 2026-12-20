@@ -63,6 +63,26 @@ const masterDataSchema = new mongoose.Schema(
 
 export const MasterData = mongoose.model('MasterData', masterDataSchema)
 
+
+const backupEncryptionKeySchema = new mongoose.Schema(
+  {
+    ownerUserId: { type: String, required: true, unique: true, index: true },
+    algorithm: { type: String, required: true, enum: ['aes-256-gcm'] },
+    keyVersion: { type: Number, required: true, default: 1 },
+    encryptedKey: { type: String, required: true },
+    iv: { type: String, required: true },
+    authTag: { type: String, required: true },
+  },
+  {
+    collection: 'backupEncryptionKeys',
+    versionKey: false,
+    timestamps: true,
+  },
+)
+
+export const BackupEncryptionKey = mongoose.model('BackupEncryptionKey', backupEncryptionKeySchema)
+
+
 const yieldflowUserSchema = new mongoose.Schema(
   {
     googleSub: { type: String, required: true, unique: true, index: true },
