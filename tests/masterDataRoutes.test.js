@@ -19,10 +19,11 @@ const createHarness = ({ referenceViolations = [], previousMaster = null } = {})
     Deposit: { find: () => ({ lean: async () => [] }) },
     MasterData: {
       findOne: () => ({ lean: async () => previousMaster }),
-      findOneAndUpdate: async (_query, update) => {
+      findOneAndUpdate: (_query, update) => {
         writeCount += 1
         savedDocument = { _id: 'master-record-1', ...update }
-        return savedDocument
+        // Mongoose findOneAndUpdate returns a query; the route chains .lean().
+        return { lean: async () => savedDocument }
       },
     },
     buildBranchRenameEffects: () => [],
