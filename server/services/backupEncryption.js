@@ -96,6 +96,26 @@ export const createBackupEncryptionService = ({
     }
   }
 
+  const getExistingUserDataKey = async (ownerUserId) => {
+    const ownerId = String(ownerUserId || '').trim()
+    if (!ownerId) throw new Error('The encrypted backup does not identify its original owner.')
+    const masterKey = decodeMasterKey(getMasterKey())
+    const existing = await BackupEncryptionKey.findOne({ ownerUserId: ownerId }).lean()
+    if (!existing) {
+      throw new Error('The encryption key required to restore this backup is unavailable.')
+    }
+    if (existing.algorithm !== AES_ALGORITHM || existing.keyVersion !== 1) {
+      throw new Error('The stored backup encryption key uses an unsupported format.')
+    }
+    return decryptGcm({
+      key: masterKey,
+      ciphertext: Buffer.from(existing.encryptedKey, 'base64'),
+      iv: Buffer.from(existing.iv, 'base64'),
+      authTag: Buffer.from(existing.authTag, 'base64'),
+      additionalData: `${KEY_WRAP_AAD_PREFIX}${ownerId}`,
+    })
+  }
+
   const encryptBackupBuffer = async (workbookBuffer, ownerUserId) => {
     if (!Buffer.isBuffer(workbookBuffer) || workbookBuffer.length === 0) {
       throw new Error('A non-empty backup workbook is required.')
@@ -162,7 +182,7 @@ export const createBackupEncryptionService = ({
     const authTag = encryptedBuffer.subarray(offset, offset + AUTH_TAG_BYTES)
     offset += AUTH_TAG_BYTES
     const ciphertext = encryptedBuffer.subarray(offset)
-    const dataKey = await getUserDataKey(sourceOwnerUserId)
+    const dataKey = await getExistingUserDataKey(sourceOwnerUserId)
     const workbookBuffer = decryptGcm({
       key: dataKey,
       ciphertext,
