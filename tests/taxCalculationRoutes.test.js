@@ -301,3 +301,31 @@ test('tax calculation handles non-success provider version and calculation respo
     })
   })
 })
+
+test('tax calculation maps malformed successful version responses to 502', async (t) => {
+  const owner = { name: 'Mummy', isHuf: false, age: 66, residentialStatus: 'resident' }
+
+  await t.test('invalid JSON', async () => {
+    const { invoke } = createHarness({ owner })
+    await withFetch(async () => ({
+      ok: true,
+      json: async () => { throw new SyntaxError('invalid JSON') },
+    }), async () => {
+      const response = await invoke()
+      assert.equal(response.statusCode, 502)
+      assert.equal(response.body.code, 'TAX_API_VERSION_UNAVAILABLE')
+    })
+  })
+
+  await t.test('rules is not an array', async () => {
+    const { invoke } = createHarness({ owner })
+    await withFetch(async () => ({
+      ok: true,
+      json: async () => ({ rules: { fy: '2026-27' } }),
+    }), async () => {
+      const response = await invoke()
+      assert.equal(response.statusCode, 502)
+      assert.equal(response.body.code, 'TAX_API_VERSION_UNAVAILABLE')
+    })
+  })
+})
