@@ -313,3 +313,114 @@ test('confirmed import repeats duplicate-identity validation inside the mutation
   assert.match(response.body.rowErrors[0].messages[0], /Duplicate/)
   assert.equal(createCalls, 0, 'the duplicate import must be rejected before insertion')
 })
+
+
+test('confirmed import merges against master data re-read inside the owner transaction', async () => {
+  const mongoose = {
+    startSession: async () => ({
+      withTransaction: async (callback) => callback(),
+      endSession: async () => {},
+    }),
+  }
+  const initialMasterData = { owners: [], institutions: [], instrumentTypes: [] }
+  const latestMasterData = {
+    owners: [{ id: 'owner-concurrent', name: 'Concurrent Owner' }],
+    institutions: [{ id: 'bank-concurrent', name: 'Concurrent Bank', branches: [] }],
+    instrumentTypes: [],
+  }
+  let masterReadCount = 0
+  let transactionMasterReadUsedSession = false
+  let persistedMasterData
+  let importedDocuments = []
+  const row = { accountNumber: 'ACC-2' }
+  const routes = new Map()
+  const app = {
+    post(path, ...handlers) { routes.set(path, handlers.at(-1)) },
+    put() {},
+    delete() {},
+  }
+
+  registerInvestmentImportRoutes(app, {
+    Deposit: {
+      find: () => makeQuery(() => []),
+      create: async (documents) => {
+        importedDocuments = documents
+        return documents
+      },
+    },
+    MasterData: {
+      findOneAndUpdate: (_query, update) => {
+        persistedMasterData = update
+        return makeQuery(() => update)
+      },
+    },
+    buildImportMasterChanges: () => ({
+      owners: [],
+      institutions: ['New Imported Bank'],
+      instrumentTypes: [],
+      branches: [],
+    }),
+    crypto: { randomBytes: () => Buffer.from('abc') },
+    getMasterData: async (_owner, options = {}) => {
+      masterReadCount += 1
+      if (masterReadCount === 1) return initialMasterData
+      transactionMasterReadUsedSession = Boolean(options.session)
+      return latestMasterData
+    },
+    importQuerySchema: {},
+    importRateLimiter: () => {},
+    importUpload: { single: () => () => {} },
+    lockPortfolioForMutation: async () => {},
+    mergeMasterDataForImport: (masterData, additions) => ({
+      ...masterData,
+      institutions: [
+        ...(masterData.institutions || []),
+        ...(additions.institutions || []).map((name) => ({ id: name, name, branches: [] })),
+      ],
+    }),
+    mongoose,
+    normalizeDepositDoc: (value) => value,
+    parseImportWorkbook: async () => ({ rows: [row] }),
+    requireAuth: () => {},
+    requirePortfolioWriteAccess: () => {},
+    resolvePortfolioContext: () => {},
+    validateAndNormalizeImportRows: ({ rows }) => ({
+      errors: [],
+      rows: rows.map((source) => ({
+        rowNumber: 2,
+        errors: [],
+        normalized: {
+          ...source,
+          id: 'imported-2',
+          accountNumber: 'ACC-2',
+          bankName: 'New Imported Bank',
+        },
+      })),
+      validRows: [{
+        id: 'imported-2',
+        accountNumber: 'ACC-2',
+        bankName: 'New Imported Bank',
+      }],
+    }),
+    validateRequest: () => () => {},
+    writeAdminAuditLog: async () => {},
+  })
+
+  const response = await invokeRoute(routes.get('/api/investment-import'), {
+    file: { buffer: Buffer.from('xlsx'), originalname: 'investments.xlsx' },
+    query: { dryRun: 'false' },
+    portfolioContext: { ownerUserId, isOwner: true },
+    sessionUser,
+    requestId: 'request-import-master-race',
+  })
+
+  assert.equal(response.statusCode, 200)
+  assert.equal(masterReadCount, 2, 'the route should read master data for preflight and again inside the transaction')
+  assert.equal(transactionMasterReadUsedSession, true)
+  assert.deepEqual(
+    persistedMasterData.institutions.map((institution) => institution.name),
+    ['Concurrent Bank', 'New Imported Bank'],
+    'a concurrent master-data addition must be preserved when the import commits',
+  )
+  assert.equal(importedDocuments.length, 1)
+})
