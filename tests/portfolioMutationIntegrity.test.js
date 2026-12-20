@@ -189,6 +189,58 @@ test('archive rechecks salary dependencies after acquiring the portfolio mutatio
   assert.equal(writes, 0, 'an investment with a newly-created salary dependency must not be archived')
 })
 
+test('archive rechecks active child cash dependencies after acquiring the mutation lock', async () => {
+  const parent = { id: 'funding-source', ownerUserId, status: 'Closed', isDeleted: false }
+  const deposits = [parent]
+  const mongoose = {
+    connection: { readyState: 1 },
+    startSession: async () => ({
+      withTransaction: async (callback) => callback(),
+      endSession: async () => {},
+    }),
+  }
+  let writes = 0
+  const Deposit = {
+    findOne: () => makeQuery(() => parent),
+    find: () => makeQuery(() => deposits),
+    findOneAndUpdate: () => { writes += 1; return makeQuery(() => ({ ...parent, isDeleted: true })) },
+  }
+  const SalarySaving = {
+    find: () => makeQuery(() => []),
+  }
+  const lockPortfolioForMutation = async () => {
+    deposits.push({
+      id: 'active-child',
+      ownerUserId,
+      parentInvestmentId: parent.id,
+      allocations: [{ eventId: 'maturity:funding-source', amount: 100 }],
+    })
+  }
+  const routes = capturePostRoutes((app) => registerInvestmentRoutes(
+    app,
+    investmentDependencies({
+      mongoose,
+      Deposit,
+      SalarySaving,
+      lockPortfolioForMutation,
+      getArchiveDependents: (_parent, ownerDeposits) =>
+        ownerDeposits.filter((investment) => investment.id === 'active-child'),
+    }),
+  ))
+  const response = await invokeRoute(routes.get('/api/deposits/:id/archive'), {
+    params: { id: parent.id },
+    query: {},
+    body: {},
+    portfolioContext: { ownerUserId },
+    sessionUser,
+    requestId: 'request-archive-child',
+  })
+
+  assert.equal(response.statusCode, 409)
+  assert.deepEqual(response.body.dependents.map((item) => item.id), ['active-child'])
+  assert.equal(writes, 0, 'an investment with a newly-created child dependency must not be archived')
+})
+
 test('confirmed import repeats duplicate-identity validation inside the mutation lock', async () => {
   const deposits = []
   const mongoose = {
