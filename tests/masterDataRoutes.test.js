@@ -4,11 +4,13 @@ import { z } from 'zod'
 import { emptyMasterData, normalizeMasterData } from '../shared/masterData.js'
 import { registerMasterDataRoutes } from '../server/routes/masterData.js'
 
-const createHarness = ({ referenceViolations = [] } = {}) => {
+const createHarness = ({ referenceViolations = [], previousMaster = null } = {}) => {
   const routes = {}
   const auditEntries = []
   let savedDocument = null
   let writeCount = 0
+  let propagatedEffects = null
+  let reconciledMaster = null
   const app = {
     get(path, ...handlers) { routes[`GET ${path}`] = handlers.at(-1) },
     put(path, ...handlers) { routes[`PUT ${path}`] = handlers.at(-1) },
@@ -16,7 +18,7 @@ const createHarness = ({ referenceViolations = [] } = {}) => {
   const dependencies = {
     Deposit: { find: () => ({ lean: async () => [] }) },
     MasterData: {
-      findOne: () => ({ lean: async () => null }),
+      findOne: () => ({ lean: async () => previousMaster }),
       findOneAndUpdate: async (_query, update) => {
         writeCount += 1
         savedDocument = { _id: 'master-record-1', ...update }
@@ -24,15 +26,24 @@ const createHarness = ({ referenceViolations = [] } = {}) => {
       },
     },
     buildBranchRenameEffects: () => [],
-    buildMasterRenameMap: () => ({}),
+    buildMasterRenameMap: (previousItems, nextItems) =>
+      previousItems[0]?.name === 'Old Owner' && nextItems[0]?.name === 'New Owner'
+        ? { 'Old Owner': 'New Owner' }
+        : {},
     emptyMasterData,
     findMasterReferenceViolations: () => referenceViolations,
     getMasterData: async () => ({ owners: [{ name: 'Saved Owner' }], institutions: [], instrumentTypes: [] }),
     masterDataBodySchema: z.object({}).passthrough(),
     normalizeMasterData,
     ownerScopedQuerySchema: z.object({}),
-    propagateMasterRenames: async () => 0,
-    reconcileDepositsWithMasterData: async () => 0,
+    propagateMasterRenames: async (_ownerUserId, effects) => {
+      propagatedEffects = effects
+      return 2
+    },
+    reconcileDepositsWithMasterData: async (_ownerUserId, master) => {
+      reconciledMaster = master
+      return 3
+    },
     requireAuth: () => {},
     requirePortfolioWriteAccess: () => {},
     resolvePortfolioContext: () => {},
@@ -55,7 +66,13 @@ const createHarness = ({ referenceViolations = [] } = {}) => {
     json(body) { this.body = body; return this },
   })
 
-  return { routes, request, response, auditEntries, get savedDocument() { return savedDocument }, get writeCount() { return writeCount } }
+  return {
+    routes, request, response, auditEntries,
+    get savedDocument() { return savedDocument },
+    get writeCount() { return writeCount },
+    get propagatedEffects() { return propagatedEffects },
+    get reconciledMaster() { return reconciledMaster },
+  }
 }
 
 test('master-data GET returns the owner-scoped master record', async () => {
@@ -106,4 +123,32 @@ test('master-data PUT refuses to remove master entries referenced by investments
   assert.match(res.body.error, /Cannot delete referenced master data/)
   assert.equal(harness.writeCount, 0)
   assert.equal(harness.auditEntries.length, 0)
+})
+
+test('master-data PUT propagates renames, reconciles investments, and audits updates', async () => {
+  const previousMaster = {
+    owners: [{ id: 'owner-old', name: 'Old Owner' }],
+    institutions: [],
+    instrumentTypes: [],
+  }
+  const harness = createHarness({ previousMaster })
+  const res = harness.response()
+
+  await harness.routes['PUT /api/master-data'](harness.request({
+    owners: [{ id: 'owner-new', name: 'New Owner', isHuf: false, age: 40, residentialStatus: 'resident' }],
+    institutions: [],
+    instrumentTypes: [],
+  }), res)
+
+  assert.equal(res.statusCode, 200)
+  assert.deepEqual(harness.propagatedEffects.ownerRenameMap, {
+    'Old Owner': 'New Owner',
+  })
+  assert.equal(harness.reconciledMaster.owners[0].name, 'New Owner')
+  assert.equal(res.body.renameEffects.renamedDepositCount, 2)
+  assert.equal(res.body.renameEffects.reconciledDepositCount, 3)
+  assert.equal(harness.auditEntries[0].action, 'admin.masterData.update')
+  assert.deepEqual(harness.auditEntries[0].metadata.ownerRenameMap, {
+    'Old Owner': 'New Owner',
+  })
 })
