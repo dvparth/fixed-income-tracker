@@ -1730,3 +1730,49 @@ test('linked investments cannot be archived or permanently deleted', async () =>
     .expect(409)
   currentUserRole = 'user'
 })
+
+test('unexpected salary persistence failures use the common 500 error handler', async (t) => {
+  const originals = {
+    create: SalarySaving.create,
+    findOne: SalarySaving.findOne,
+    findOneAndUpdate: SalarySaving.findOneAndUpdate,
+  }
+
+  await t.test('create failure', async () => {
+    SalarySaving.create = async () => { throw new Error('database connection details must not leak') }
+    const response = await authenticatedRequest('post', `/api/salary-savings?ownerUserId=${ownerUserId}`)
+      .set('Origin', 'https://app.example.test')
+      .send({ salaryMonth: '2026-08', amount: 1000 })
+      .expect(500)
+    assert.equal(response.body.message, 'Unexpected server error')
+    assert.ok(response.body.requestId)
+    assert.doesNotMatch(JSON.stringify(response.body), /database connection details/)
+  })
+
+  await t.test('update failure', async () => {
+    SalarySaving.findOne = () => ({
+      lean: async () => ({
+        id: 'salary-update-failure',
+        ownerUserId,
+        salaryMonth: '2026-07',
+        amount: 1000,
+        unavailable: [],
+        investmentAllocations: [],
+      }),
+    })
+    SalarySaving.findOneAndUpdate = () => {
+      throw new Error('database connection details must not leak')
+    }
+    const response = await authenticatedRequest('put', `/api/salary-savings/salary-update-failure?ownerUserId=${ownerUserId}`)
+      .set('Origin', 'https://app.example.test')
+      .send({ salaryMonth: '2026-07', amount: 1000 })
+      .expect(500)
+    assert.equal(response.body.message, 'Unexpected server error')
+    assert.ok(response.body.requestId)
+    assert.doesNotMatch(JSON.stringify(response.body), /database connection details/)
+  })
+
+  SalarySaving.create = originals.create
+  SalarySaving.findOne = originals.findOne
+  SalarySaving.findOneAndUpdate = originals.findOneAndUpdate
+})
