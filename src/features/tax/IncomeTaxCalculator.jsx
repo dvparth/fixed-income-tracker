@@ -71,9 +71,7 @@ const RegimeResult = ({ title, result, actualTds, advanceTax }) => {
   )
 }
 
-export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }) {
-  const [age, setAge] = useState('')
-  const [residentialStatus, setResidentialStatus] = useState('resident')
+export default function IncomeTaxCalculator({ ownerName, ownerProfile, selectedFinancialYear }) {
   const [accountingBasis, setAccountingBasis] = useState('')
   const [regime, setRegime] = useState('both')
   const [income, setIncome] = useState({
@@ -147,17 +145,21 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
       setError({ message: 'Select an owner from the dashboard before calculating tax.' })
       return
     }
-    if (age === '' || !Number.isInteger(Number(age)) || Number(age) < 0 || Number(age) > 120) {
-      setError({ message: 'Enter the taxpayer age for the selected financial year.' })
+    if (!ownerProfile?.residentialStatus || (!ownerProfile.isHuf && !Number.isInteger(Number(ownerProfile.age)))) {
+      setError({ message: 'Complete this owner’s tax profile in Masters before calculating tax.' })
+      return
+    }
+    if (ownerProfile.isHuf) {
+      setError({ message: 'This owner is an HUF. The current free tax calculation service supports Individual calculations only; HUF tax calculation is not available yet.' })
       return
     }
     if (!accountingBasis) {
       setError({ message: 'Choose the cash or accrual method regularly followed for this income.' })
       return
     }
-    if (residentialStatus !== 'resident') {
+    if (ownerProfile.residentialStatus !== 'resident') {
       setError({
-        message: 'The free API contract does not expose a residential-status input. This calculator currently supports resident individuals only; no estimate was requested.',
+        message: 'The current free tax calculation service supports Resident Individuals only. It cannot yet calculate tax for Resident but Not Ordinarily Resident or Non-Resident taxpayers.',
       })
       return
     }
@@ -165,8 +167,6 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
     const amount = (value) => numberOrZero(value)
     const hasHraInputs = hra.basic !== '' && hra.hraReceived !== '' && hra.rentPaid !== ''
     const requestBody = {
-      age: Number(age),
-      residentialStatus,
       accountingBasis,
       regime,
       income: {
@@ -294,15 +294,22 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
       {isExpanded ? (
         <>
       <form onSubmit={calculate} className="tax-api-form">
+        <div className="tax-api-profile-summary">
+          <strong>Tax profile from Masters</strong>
+          <span>{ownerProfile?.isHuf ? 'HUF' : 'Individual · Age ' + (ownerProfile?.age ?? 'not entered')}</span>
+          <span>Residential status: {
+            ownerProfile?.residentialStatus === 'resident' ? 'Resident' :
+            ownerProfile?.residentialStatus === 'rnor' ? 'Resident but Not Ordinarily Resident' :
+            ownerProfile?.residentialStatus === 'non-resident' ? 'Non-Resident' : 'Not selected'
+          }</span>
+          {!ownerProfile?.residentialStatus || (!ownerProfile?.isHuf && ownerProfile?.age === null) ? (
+            <small>Complete the missing details in Masters. Age is required only for an Individual.</small>
+          ) : null}
+          {ownerProfile?.isHuf || ownerProfile?.residentialStatus !== 'resident' ? (
+            <small>The current free tax calculation service supports Resident Individuals only. The profile is saved, but this taxpayer category or residential status cannot be calculated by this service yet.</small>
+          ) : null}
+        </div>
         <div className="tax-api-form-grid">
-          <NumericField label="Age during the selected FY" value={age} onChange={setAge} />
-          <label className="field tax-api-field">
-            <span>Residential status</span>
-            <select value={residentialStatus} onChange={(event) => setResidentialStatus(event.target.value)}>
-              <option value="resident">Resident individual</option>
-              <option value="non-resident">Non-resident / NRI</option>
-            </select>
-          </label>
           <label className="field tax-api-field">
             <span>Interest recognition basis</span>
             <select required value={accountingBasis} onChange={(event) => setAccountingBasis(event.target.value)}>
@@ -396,7 +403,7 @@ export default function IncomeTaxCalculator({ ownerName, selectedFinancialYear }
           <small>These figures are used only to show an indicative balance after credits. They are not transmitted to the free API.</small>
         </details>
 
-        <button className="primary-btn" type="submit" disabled={isCalculating || !ownerName}>
+        <button className="primary-btn" type="submit" disabled={isCalculating || !ownerName || !ownerProfile?.residentialStatus || ownerProfile?.isHuf || ownerProfile?.residentialStatus !== 'resident' || !Number.isInteger(Number(ownerProfile?.age))}>
           {isCalculating ? 'Calculating…' : 'Calculate FY tax'}
         </button>
       </form>
