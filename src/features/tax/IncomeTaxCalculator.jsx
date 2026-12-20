@@ -72,7 +72,7 @@ const RegimeResult = ({ title, result, actualTds, advanceTax }) => {
 }
 
 export default function IncomeTaxCalculator({ ownerName, ownerProfile, selectedFinancialYear }) {
-  const [accountingBasis, setAccountingBasis] = useState('')
+  const [accountingBasis, setAccountingBasis] = useState('accrual')
   const [regime, setRegime] = useState('both')
   const [income, setIncome] = useState({
     salary: '',
