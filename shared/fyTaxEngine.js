@@ -97,6 +97,7 @@ const buildOwnerProfileLookup = (ownerProfiles = []) =>
       ownerId: String(ownerProfile.id || ownerProfile.ownerId || ownerProfile.name || '').trim(),
       ownerName: String(ownerProfile.name || ownerProfile.ownerName || '').trim(),
       ownerType: ownerProfile.isHuf === true ? 'HUF' : (String(ownerProfile.ownerType || 'Individual').trim() || 'Individual'),
+      isHuf: ownerProfile.isHuf === true,
       ownerTaxSlab: Number.isFinite(Number(ownerProfile.taxSlabRate))
         ? Number(ownerProfile.taxSlabRate)
         : Number.isFinite(Number(ownerProfile.ownerTaxSlab))
