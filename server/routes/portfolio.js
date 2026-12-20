@@ -474,16 +474,6 @@ export const registerPortfolioRoutes = (app, dependencies) => {
         return;
       }
 
-      if (String(ownerSummary.ownerType || 'Individual').toLowerCase() !== 'individual') {
-        response.status(422).json({
-          code: 'UNSUPPORTED_TAXPAYER_CATEGORY',
-          message: 'The free API contract currently supports individual tax calculations only.',
-          fy: fy.label,
-          interestSummary: ownerSummary,
-        });
-        return;
-      }
-
       const ownerProfile = (masterData.owners || []).find((owner) => {
         const names = [owner.name, ...(owner.aliases || [])]
         return names.some((name) => String(name || '').trim().toLowerCase() ===
