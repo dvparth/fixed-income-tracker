@@ -1,4 +1,6 @@
 import test from 'node:test'
+import { z } from 'zod'
+import { createRequestSchemas } from '../server/services/schemas.js'
 import assert from 'node:assert/strict'
 import { findOwnerMasterRecord, normalizeMasterData } from '../shared/masterData.js'
 
@@ -75,4 +77,21 @@ test('an explicit No answer overrides a legacy HUF owner category', () => {
 
   assert.equal(owner.isHuf, false)
   assert.equal(owner.age, 42)
+})
+
+const { ownerMasterSchema } = createRequestSchemas({ z })
+
+test('owner master API schema validates HUF, age, and residential status fields', () => {
+  assert.equal(ownerMasterSchema.safeParse({
+    name: 'Family HUF', isHuf: true, age: null, residentialStatus: 'rnor',
+  }).success, true)
+  assert.equal(ownerMasterSchema.safeParse({
+    name: 'Mummy', isHuf: false, age: 66, residentialStatus: 'resident',
+  }).success, true)
+  assert.equal(ownerMasterSchema.safeParse({
+    name: 'Invalid age', isHuf: false, age: 121, residentialStatus: 'resident',
+  }).success, false)
+  assert.equal(ownerMasterSchema.safeParse({
+    name: 'Invalid status', isHuf: false, age: 40, residentialStatus: 'resident-ish',
+  }).success, false)
 })
