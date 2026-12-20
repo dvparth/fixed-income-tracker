@@ -6,6 +6,7 @@ export default function DashboardView({
   dashboardTaxHighlights,
   effectiveTaxSummary,
   effectiveTaxSummaryError,
+  masterData,
   financialYearOptions,
   formatCurrency,
   formatDate,
@@ -272,6 +273,7 @@ export default function DashboardView({
         ) : null}
 
         <FyTaxView
+          masterData={masterData}
           summary={effectiveTaxSummary}
           selectedFinancialYear={selectedFinancialYear}
           isLoading={isEffectiveTaxSummaryLoading}
