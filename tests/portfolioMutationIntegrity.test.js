@@ -54,7 +54,11 @@ const investmentDependencies = ({ mongoose, Deposit, SalarySaving, lockPortfolio
 
 const capturePostRoutes = (register) => {
   const routes = new Map()
-  const app = { post(path, ...handlers) { routes.set(path, handlers.at(-1)) } }
+  const app = {
+    post(path, ...handlers) { routes.set(path, handlers.at(-1)) },
+    put() {},
+    delete() {},
+  }
   register(app)
   return routes
 }
@@ -212,7 +216,11 @@ test('confirmed import repeats duplicate-identity validation inside the mutation
     }
   }
   const routes = new Map()
-  const app = { post(path, ...handlers) { routes.set(path, handlers.at(-1)) } }
+  const app = {
+    post(path, ...handlers) { routes.set(path, handlers.at(-1)) },
+    put() {},
+    delete() {},
+  }
   registerInvestmentImportRoutes(app, {
     Deposit,
     MasterData,
