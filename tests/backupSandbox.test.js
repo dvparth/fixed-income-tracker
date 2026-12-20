@@ -252,7 +252,7 @@ test('sandbox exports, previews, replaces, and verifies a synthetic portfolio wi
     .parse(parseBinary)
     .expect(200)
   assert.ok(Buffer.isBuffer(exported.body), 'export endpoint should return an encrypted backup buffer')
-  assert.match(exported.headers['content-type'], /yieldflow\\.encrypted-backup/)
+  assert.match(exported.headers['content-type'], /yieldflow\.encrypted-backup/)
   assert.equal(exported.body.subarray(0, 8).toString('ascii'), 'YFLOWBK1')
   assert.equal(store.backupEncryptionKeys.size, 1, 'export should create one encrypted per-user key record')
 
