@@ -1,5 +1,10 @@
 import { useMemo, useState } from 'react'
 import { requestJson } from '../deposits/depositModel.js'
+import {
+  DEFAULT_ACCOUNTING_BASIS,
+  getTaxProfileValidationMessage,
+  isTaxCalculationButtonDisabled,
+} from './taxCalculationConfig.js'
 
 const numberOrZero = (value) => {
   const number = Number(value)
@@ -72,7 +77,7 @@ const RegimeResult = ({ title, result, actualTds, advanceTax }) => {
 }
 
 export default function IncomeTaxCalculator({ ownerName, ownerProfile, selectedFinancialYear }) {
-  const [accountingBasis, setAccountingBasis] = useState('accrual')
+  const [accountingBasis, setAccountingBasis] = useState(DEFAULT_ACCOUNTING_BASIS)
   const [regime, setRegime] = useState('both')
   const [income, setIncome] = useState({
     salary: '',
@@ -145,12 +150,9 @@ export default function IncomeTaxCalculator({ ownerName, ownerProfile, selectedF
       setError({ message: 'Select an owner from the dashboard before calculating tax.' })
       return
     }
-    if (!ownerProfile?.residentialStatus || (!ownerProfile.isHuf && (ownerProfile.age === null || ownerProfile.age === undefined || !Number.isInteger(Number(ownerProfile.age))))) {
-      setError({ message: 'Complete this owner’s tax profile in Masters before calculating tax.' })
-      return
-    }
-    if (ownerProfile.isHuf) {
-      setError({ message: 'This owner is an HUF. The current free tax calculation service supports Individual calculations only; HUF tax calculation is not available yet.' })
+    const profileValidationMessage = getTaxProfileValidationMessage(ownerProfile)
+    if (profileValidationMessage) {
+      setError({ message: profileValidationMessage })
       return
     }
     if (!accountingBasis) {
@@ -403,7 +405,7 @@ export default function IncomeTaxCalculator({ ownerName, ownerProfile, selectedF
           <small>These figures are used only to show an indicative balance after credits. They are not transmitted to the free API.</small>
         </details>
 
-        <button className="primary-btn" type="submit" disabled={isCalculating || !ownerName}>
+        <button className="primary-btn" type="submit" disabled={isTaxCalculationButtonDisabled(isCalculating, ownerName)}>
           {isCalculating ? 'Calculating…' : 'Calculate FY tax'}
         </button>
       </form>
