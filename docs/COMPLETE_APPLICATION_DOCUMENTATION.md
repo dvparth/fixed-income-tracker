@@ -42,6 +42,7 @@ Important modules:
 | `src/features/deposits/` | Investment normalization, payout event generation, cash display, and event timeline |
 | `src/features/dashboard/` | Dashboard filters and derived portfolio/cash summaries |
 | `src/features/salary/` | Salary target attribution and summaries |
+| `src/features/tax/IncomeTaxCalculator.jsx` | Expandable owner-specific FY income-tax calculator and provider-result presentation |
 | `src/features/settings/BackupRestorePanel.jsx` | Workbook export/restore UI and optional browser-to-Drive backup |
 | `server/services/schemas.js` | Zod request and backup schemas |
 | `server/services/core.js` | Session/auth middleware, portfolio access, import normalization, cash validation, and common helpers |
@@ -77,7 +78,7 @@ There is no bank API, payment processor, scheduled job, message queue, or automa
 npm install
 ```
 
-Copy the safe example template to `.env` (`Copy-Item .env.example .env` in PowerShell, or `cp .env.example .env` in a POSIX shell). Set at least:
+Create a `.env` file in the repository root; there is currently no checked-in `.env.example` file. Set at least:
 
 - `SERVER_MONGO_URI` to the development database.
 - `SERVER_GOOGLE_CLIENT_ID` to the Google web client ID.
@@ -97,7 +98,7 @@ Popup sign-in is the default. For `VITE_GOOGLE_SIGN_IN_UX_MODE=redirect`, regist
 
 ### Environment variables
 
-The complete safe template is [`../.env.example`](../.env.example). Never commit real credentials. Every `VITE_` value is public build-time configuration and must not contain a secret.
+There is currently no checked-in `.env.example` template; use the variable table below to create the local file. Never commit real credentials. Every `VITE_` value is public build-time configuration and must not contain a secret.
 
 | Variable | Use and default |
 | --- | --- |
@@ -144,7 +145,7 @@ The complete safe template is [`../.env.example`](../.env.example). Never commit
 | `VITE_DEPOSIT_MATURING_SOON_WINDOW_DAYS` | Maturing-soon horizon; defaults to 45 days. |
 | `VITE_DEPOSIT_GROUP_SECTION_LIMIT` | Deposit group section limit; used by the deposit list. |
 
-`dotenv` loads `.env` for the API unless `SERVER_DISABLE_START=true` (test harness use). The Vite variables are read at build time, not by the API process. The `.env.example` contains local defaults and placeholders, not production credentials.
+`dotenv` loads `.env` for the API unless `SERVER_DISABLE_START=true` (test harness use). The Vite variables are read at build time, not by the API process. Keep local secrets out of version control.
 
 ### Common setup problems
 
@@ -166,10 +167,11 @@ The complete safe template is [`../.env.example`](../.env.example). Never commit
 | Collection | Main fields / declared constraints |
 | --- | --- |
 | `investments` (`Deposit`) | Flexible (`strict:false`) investment documents; `id` is required, unique, and indexed. Mongoose timestamps are enabled. No owner index is declared in this schema. The API owns `ownerUserId` and actor fields. |
+| `portfolioMutationGuards` (`PortfolioMutationGuard`) | One owner-scoped revision document used by transaction-backed portfolio mutations to serialize competing mutation attempts. |
 | `salarySavings` (`SalarySaving`) | `id`, `ownerUserId`, `salaryMonth`, positive-at-API `amount`, embedded `unavailable[]`, embedded `investmentAllocations[]`, notes and actor fields. `id` and `ownerUserId` are indexed; unique `(ownerUserId, salaryMonth)` index; timestamps enabled. |
 | `masterData` (`MasterData`) | One document per portfolio owner with `owners[]`, `institutions[]` and `instrumentTypes[]`. Unique/indexed `ownerUserId`. |
 | `users` (`YieldflowUser`) | Google subject, verified email, display name, photo, `systemRole`, and last login. Google subject and email are unique/indexed; `systemRole` is indexed. |
-| `sessions` (`YieldflowSession`) | Unique hashed token, indexed user ID and expiry, and last-seen time. Expiry is checked when a session is used; there is no declared TTL index. |
+| `sessions` (`YieldflowSession`) | Unique hashed token, indexed user ID and expiry, last-seen time, and a MongoDB TTL index on `expiresAt` for expired-session cleanup. |
 | `portfolioShares` (`PortfolioShare`) | Indexed owner ID, guest ID/email, and status; permission and status fields. Unique `(ownerUserId, guestUserId)` index. |
 | `auditLogs` (`YieldflowAuditLog`) | Indexed actor, action, and target-owner fields; timestamps and mixed before/after/metadata values. No retention cleanup is implemented. |
 
@@ -201,13 +203,13 @@ Archiving sets `isDeleted` and `deletedAt` rather than removing the document. Ar
 
 1. The UI collects investment details and user-entered actual maturity/payout amounts.
 2. The API validates the request, assigns portfolio ownership from the authenticated context, and checks all resulting same-portfolio allocations and settlements.
-3. New and ordinary updated investments are written after validation; these write paths do not use a MongoDB transaction.
-4. A renewal request validates complete financial records for both the closed parent and successor, closes the parent, creates a child with server-assigned `parentInvestmentId`, and optionally creates successor salary links inside a MongoDB transaction. Ownership comes from the authenticated portfolio context. The cash/salary pre-checks include reads before that transaction; the transaction does not provide a portfolio-wide cash lock.
+3. Investment create and ordinary update re-read the portfolio, acquire the owner-scoped mutation guard, revalidate cash integrity, and write the investment plus audit record inside a MongoDB transaction when MongoDB is connected. The guard is an application-level serialization mechanism, not a standalone cash-event ledger.
+4. A renewal request validates complete financial records for both the closed parent and successor, closes the parent, creates a child with server-assigned `parentInvestmentId`, and optionally creates successor salary links inside a MongoDB transaction. Ownership comes from the authenticated portfolio context. Some renewal capacity and salary-link pre-checks are performed before the transaction; the guarded transaction and conditional parent update provide the write-side protection.
 5. Cash events are computed from source investments and payout schedules. Available amount is the eligible event's net amount minus allocations and settlements. An allocation can be less than principal; the remainder is not automatically attributed to an event.
 
 Maturity event cash uses the recorded `maturityAfterTax`. A closed investment with `closureDate` uses that as the effective event date; otherwise the contractual maturity date is used. A periodic event is eligible only when its scheduled date is due and it can be regenerated from the source payout schedule. Settlement entries must be stored on the source investment. Combined allocations plus settlements may not exceed eligible net event cash, subject to a small floating-point tolerance.
 
-**Concurrency limitation:** these are application-level read/check/write validations. Create/update validation is not a database lock, and renewal's transaction does not make the pre-transaction capacity check serialize with every competing writer. Concurrent requests can race. The deferred reservation ledger is not active and must not be described as a current protection.
+**Concurrency boundary:** with a transaction-capable MongoDB deployment, investment create/update and renewal acquire the owner-scoped mutation guard inside their write transaction and revalidate/write against that guarded portfolio state. This is application-level serialization backed by MongoDB transactions, not a dedicated cash-event reservation ledger. If MongoDB is unavailable to the test harness or transactions cannot be used, fallback paths do not provide the same concurrency guarantee. The deferred reservation ledger remains unimplemented.
 
 ### Import and backup
 
@@ -261,7 +263,7 @@ Closed cumulative products with a recorded gross maturity value may scale the mo
 - Google Identity Services supplies an ID token. The API verifies it against the configured client ID and requires a verified email, then upserts the user and creates a random session whose hash is stored in MongoDB.
 - The session token is sent in an HttpOnly cookie; cookie name, SameSite, Secure, and expiry are configured by environment variables. The browser also applies its own inactivity warning/timeout.
 - `requireAuth` protects private APIs. `resolvePortfolioContext` permits the caller's own portfolio, active read shares, and admin-accessible portfolios. Shared guests are read-only. Portfolio writes require owner access or admin role. Sharing management is restricted to regular user role; admin-only operations use `requireAdmin`.
-- Admin role is assigned when a signed-in email is in `SERVER_ADMIN_EMAILS`; the stored role is also consulted.
+- Admin authority is derived from the configured `SERVER_ADMIN_EMAILS` allowlist during authentication/session resolution; a stale stored admin role is not sufficient by itself.
 - Zod strict schemas reject unknown fields on sensitive inputs. Ownership and actor IDs are supplied by the server, not trusted from ordinary writes.
 - Helmet configures headers and a CSP. CORS uses `SERVER_ALLOWED_ORIGINS`; in production an empty allowlist prevents startup. With strict origin protection enabled, state-changing requests require an allowed Origin/Referer, except the Google redirect callback's special flow.
 - Auth, general writes, imports, backup restore, and demo use separate rate-limit classes. Limits share `SERVER_RATE_LIMIT_WINDOW_MS`.
@@ -303,7 +305,7 @@ The `.xlsx` backup sandbox test that depends on an attached fixture may be skipp
 
 ## 10. Deployment and operations
 
-`netlify.toml` configures a frontend build (`npm run build`), publishes `dist/`, and routes unknown paths to `index.html`. It does not deploy or proxy the Express API. No backend host, container, CI/CD workflow, or production topology is declared in this repository; deploy the API separately on a Node host and provide MongoDB/environment configuration there.
+`netlify.toml` configures the static frontend build (`npm run build`), publishes `dist/`, and routes unknown paths to `index.html`. It does not deploy or proxy the Express API. The current production arrangement is a Netlify-hosted frontend (`https://getyieldflow.netlify.app`) with the Express API hosted separately on Render (`https://yieldflow.onrender.com`). The Render service, MongoDB, and their environment settings are managed outside this repository; the repository does not contain backend-host provisioning or deployment automation. The checked-in GitHub Actions workflow is a security/quality workflow, not a production deployment pipeline.
 
 For cross-origin frontend/API deployment:
 
@@ -343,10 +345,10 @@ The codebase uses JavaScript ES modules, React JSX, and CSS. Runtime dependencie
 
 These are observed implementation constraints, not features to silently imply:
 
-1. **Cash races:** portfolio cash integrity is checked in application code. New/update routes are not transactional locks; renewal pre-checks also happen before its write transaction. Concurrent requests can exceed a cash source despite individual validation. The reservation ledger is deferred.
+1. **Cash mutation guarantees:** investment create/update and renewal use MongoDB transactions with an owner-scoped mutation guard on the transactional write path. This does not create a separate event ledger; test/fallback paths without transaction support do not provide equivalent serialization. The reservation ledger is deferred.
 2. **Tax simplification and schedule difference:** the engine estimates accrued interest with a fixed 10% estimated TDS and owner-configured rate. It does not implement full tax law; its payout-date model differs from dashboard payout schedules as described above.
 3. **Financial-year query format:** `fy` is only checked for non-empty length. The parser takes the numeric first segment and otherwise falls back to the current calendar year; malformed values are not rejected as a strict `YYYY-YY` format.
 4. **Transaction availability:** renewal/import/restore depend on a MongoDB transaction-capable topology. Startup does not preflight transaction support.
-5. **Operational deployment:** only static Netlify frontend configuration is present; backend hosting and automated release/backup configuration are not defined here.
+5. **Operational deployment:** the repository configures static Netlify frontend hosting and a GitHub Actions security/quality workflow. The current Render API deployment and its environment configuration are external to the repository; no automated production release or database-backup pipeline is defined here.
 
 No separate product-owner rules document was found in the repository. Where financial product conventions are not explicit in stored fields or code, confirm the rule with the product owner rather than generalizing it to every bank.
