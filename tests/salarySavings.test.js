@@ -201,14 +201,18 @@ test('investment import parser reads xlsx rows and preserves date and numeric ce
 
 test('ExcelJS streaming reader and writer remain compatible with patched archive dependencies', async () => {
   const output = new PassThrough()
-  output.resume()
+  const workbookChunksPromise = (async () => {
+    const chunks = []
+    for await (const chunk of output) chunks.push(chunk)
+    return Buffer.concat(chunks)
+  })()
   const writer = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: output })
   writer.addWorksheet('Compatibility').addRow(['stream round trip']).commit()
   await writer.commit()
 
-  const standardWorkbook = new ExcelJS.Workbook()
-  standardWorkbook.addWorksheet('Compatibility').addRow(['stream round trip'])
-  const workbookBuffer = Buffer.from(await standardWorkbook.xlsx.writeBuffer())
+  const workbookBuffer = await workbookChunksPromise
+  assert.ok(workbookBuffer.length > 0, 'streaming writer should produce an XLSX archive')
+
   const reader = new ExcelJS.stream.xlsx.WorkbookReader(Readable.from([workbookBuffer]))
   const importedValues = []
   for await (const worksheet of reader) {
