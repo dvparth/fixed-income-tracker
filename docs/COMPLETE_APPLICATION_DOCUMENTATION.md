@@ -195,7 +195,7 @@ Salary links are separate from cash-event allocations. A salary-savings month ca
 
 Portfolio records are scoped by `ownerUserId` and selected through an authenticated portfolio context. A share links a guest user to an owner portfolio with read permission; it does not create a workspace or change ownership.
 
-Archiving sets `isDeleted` and `deletedAt` rather than removing the document. Archive is blocked while salary links or non-archived child investments with funding allocations exist. Admin permanent deletion first blocks if salary links exist, removes child cash allocations referring to the deleted source, then deletes the source. These cleanup writes are not wrapped in one transaction. Logout deletes its session; expired sessions are removed when accessed. No user/account deletion, audit retention job, or general database cleanup job is implemented.
+Archiving sets `isDeleted` and `deletedAt` rather than removing the document. Archive is blocked while salary links or non-archived child investments with funding allocations exist. Admin permanent deletion first blocks if salary links exist, then removes child cash allocations referring to the deleted source, deletes the source, and writes its audit record inside a MongoDB transaction when connected. Logout deletes its session; expired sessions are removed when accessed. No user/account deletion, audit retention job, or general database cleanup job is implemented.
 
 ## 5. Core workflows and transaction boundaries
 
