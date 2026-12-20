@@ -215,8 +215,32 @@ export const registerTaxCalculationRoutes = (app, dependencies) => {
         return;
       }
 
-      const versionPayload = await versionResponse.json();
-      const selectedRules = (versionPayload.rules || []).find((rule) => rule.fy === fy.label);
+      let versionPayload
+      try {
+        versionPayload = await versionResponse.json()
+      } catch {
+        response.status(502).json({
+          code: 'TAX_API_VERSION_UNAVAILABLE',
+          message: 'The tax calculation service returned an unreadable rule-version response.',
+          fy: fy.label,
+          interestSummary: ownerSummary,
+          accountingBasis,
+          taxableInterestUsed: depositInterestAmount,
+        })
+        return
+      }
+      if (!versionPayload || !Array.isArray(versionPayload.rules)) {
+        response.status(502).json({
+          code: 'TAX_API_VERSION_UNAVAILABLE',
+          message: 'The tax calculation service returned an invalid rule-version response.',
+          fy: fy.label,
+          interestSummary: ownerSummary,
+          accountingBasis,
+          taxableInterestUsed: depositInterestAmount,
+        })
+        return
+      }
+      const selectedRules = versionPayload.rules.find((rule) => rule && rule.fy === fy.label);
       // Allow provisional/unverified provider rules when the user explicitly wants
       // to inspect the API result. The response and UI label the result clearly.
       const apiRequest = {
