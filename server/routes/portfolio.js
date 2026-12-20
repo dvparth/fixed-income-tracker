@@ -371,6 +371,10 @@ export const registerPortfolioRoutes = (app, dependencies) => {
 
 
   const taxCalculationBodySchema = z.object({
+    // Optional legacy fields are accepted for cached older clients but ignored;
+    // the authoritative values always come from the saved owner master profile.
+    age: z.number().int().min(0).max(120).optional(),
+    residentialStatus: z.literal('resident').optional(),
     accountingBasis: z.enum(['accrual', 'cash']),
     regime: z.enum(['new', 'old', 'both']).default('both'),
     income: z.object({
