@@ -13,7 +13,9 @@ const decodeMasterKey = (value) => {
   const encoded = String(value || '').trim()
   const key = Buffer.from(encoded, 'base64')
   if (key.length !== KEY_BYTES || key.toString('base64') !== encoded) {
-    throw new Error('SERVER_BACKUP_MASTER_KEY must be a base64-encoded 32-byte key.')
+    const error = new Error('SERVER_BACKUP_MASTER_KEY must be a base64-encoded 32-byte key.')
+    error.statusCode = 500
+    throw error
   }
   return key
 }
@@ -51,10 +53,18 @@ export const createBackupEncryptionService = ({
     if (!ownerId) throw new Error('A portfolio owner is required for backup encryption.')
 
     const masterKey = decodeMasterKey(getMasterKey())
-    const existing = await BackupEncryptionKey.findOne({ ownerUserId: ownerId }).lean()
+    let existing
+    try {
+      existing = await BackupEncryptionKey.findOne({ ownerUserId: ownerId }).lean()
+    } catch (error) {
+      error.statusCode = 500
+      throw error
+    }
     if (existing) {
       if (existing.algorithm !== AES_ALGORITHM || existing.keyVersion !== 1) {
-        throw new Error('The stored backup encryption key uses an unsupported format.')
+        const error = new Error('The stored backup encryption key uses an unsupported format.')
+        error.statusCode = 500
+        throw error
       }
       return decryptGcm({
         key: masterKey,
@@ -83,9 +93,21 @@ export const createBackupEncryptionService = ({
       return dataKey
     } catch (error) {
       // Concurrent first-time requests may race on the unique owner index.
-      if (error?.code !== 11000) throw error
-      const racedRecord = await BackupEncryptionKey.findOne({ ownerUserId: ownerId }).lean()
-      if (!racedRecord) throw error
+      if (error?.code !== 11000) {
+        error.statusCode = 500
+        throw error
+      }
+      let racedRecord
+      try {
+        racedRecord = await BackupEncryptionKey.findOne({ ownerUserId: ownerId }).lean()
+      } catch (lookupError) {
+        lookupError.statusCode = 500
+        throw lookupError
+      }
+      if (!racedRecord) {
+        error.statusCode = 500
+        throw error
+      }
       return decryptGcm({
         key: masterKey,
         ciphertext: Buffer.from(racedRecord.encryptedKey, 'base64'),
@@ -100,12 +122,22 @@ export const createBackupEncryptionService = ({
     const ownerId = String(ownerUserId || '').trim()
     if (!ownerId) throw new Error('The encrypted backup does not identify its original owner.')
     const masterKey = decodeMasterKey(getMasterKey())
-    const existing = await BackupEncryptionKey.findOne({ ownerUserId: ownerId }).lean()
+    let existing
+    try {
+      existing = await BackupEncryptionKey.findOne({ ownerUserId: ownerId }).lean()
+    } catch (error) {
+      error.statusCode = 500
+      throw error
+    }
     if (!existing) {
-      throw new Error('The encryption key required to restore this backup is unavailable.')
+      const error = new Error('The encryption key required to restore this backup is unavailable.')
+      error.statusCode = 500
+      throw error
     }
     if (existing.algorithm !== AES_ALGORITHM || existing.keyVersion !== 1) {
-      throw new Error('The stored backup encryption key uses an unsupported format.')
+      const error = new Error('The stored backup encryption key uses an unsupported format.')
+      error.statusCode = 500
+      throw error
     }
     return decryptGcm({
       key: masterKey,
@@ -183,13 +215,20 @@ export const createBackupEncryptionService = ({
     offset += AUTH_TAG_BYTES
     const ciphertext = encryptedBuffer.subarray(offset)
     const dataKey = await getExistingUserDataKey(sourceOwnerUserId)
-    const workbookBuffer = decryptGcm({
-      key: dataKey,
-      ciphertext,
-      iv,
-      authTag,
-      additionalData: `${BACKUP_AAD_PREFIX}${sourceOwnerUserId}`,
-    })
+    let workbookBuffer
+    try {
+      workbookBuffer = decryptGcm({
+        key: dataKey,
+        ciphertext,
+        iv,
+        authTag,
+        additionalData: `${BACKUP_AAD_PREFIX}${sourceOwnerUserId}`,
+      })
+    } catch {
+      const error = new Error('The encrypted backup failed authentication and may be damaged or tampered with.')
+      error.statusCode = 400
+      throw error
+    }
     return { workbookBuffer, sourceOwnerUserId }
   }
 
