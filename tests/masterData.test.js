@@ -60,3 +60,19 @@ test('invalid Individual age and residential status remain incomplete', () => {
   assert.equal(owner.age, null)
   assert.equal(owner.residentialStatus, '')
 })
+
+test('an explicit No answer overrides a legacy HUF owner category', () => {
+  const masterData = normalizeMasterData({
+    owners: [{
+      name: 'Converted owner',
+      ownerType: 'HUF',
+      isHuf: false,
+      age: 42,
+      residentialStatus: 'resident',
+    }],
+  })
+  const owner = findOwnerMasterRecord(masterData, 'Converted owner')
+
+  assert.equal(owner.isHuf, false)
+  assert.equal(owner.age, 42)
+})
