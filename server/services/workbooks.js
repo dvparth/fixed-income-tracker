@@ -1539,6 +1539,7 @@ export const createWorkbookServices = (dependencies) => {
 
   return {
     getWorksheetRows,
+    validateWorkbookBuffer,
     parseImportWorkbook,
     mergeMasterDataForImport,
     toBackupDateStamp,
