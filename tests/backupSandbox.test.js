@@ -288,7 +288,7 @@ test('sandbox exports, previews, replaces, and verifies a synthetic portfolio wi
   const restored = await authenticatedRequest('post', route('/api/data-backup/restore'))
     .set('Origin', 'https://backup-sandbox.example.test')
     .field('confirmSourceIdentity', 'true')
-    .attach('file', exported.body, 'synthetic-backup.xlsx')
+    .attach('file', exported.body, 'synthetic-backup.yfb')
     .expect((response) => {
       assert.equal(response.status, 200, JSON.stringify(response.body))
     })
