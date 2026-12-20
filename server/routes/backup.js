@@ -78,7 +78,7 @@ export const registerBackupRoutes = (app, dependencies) => {
       )
       const filename = buildBackupFilename(
         request.portfolioContext.ownerDisplayName || 'portfolio',
-      ).replace(/\\.xlsx$/i, '.yfb')
+      ).replace(/\.xlsx$/i, '.yfb')
       response.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
       response.setHeader('Content-Type', 'application/vnd.yieldflow.encrypted-backup')
       response.setHeader('Cache-Control', 'no-store')
