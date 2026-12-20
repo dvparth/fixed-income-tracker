@@ -520,7 +520,7 @@ export default function MastersView({
                                 />
                               </label>
                               <label className="field">
-                                <span>Type</span>
+                                <span>Owner category</span>
                                 <select
                                   value={owner.ownerType}
                                   disabled={isReadOnly}
