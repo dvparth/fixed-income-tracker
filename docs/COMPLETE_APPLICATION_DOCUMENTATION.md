@@ -47,6 +47,7 @@ Important modules:
 | `server/services/schemas.js` | Zod request and backup schemas |
 | `server/services/core.js` | Session/auth middleware, portfolio access, import normalization, cash validation, and common helpers |
 | `server/services/workbooks.js` | ExcelJS parsing, workbook construction, and backup validation |
+| `server/services/backupEncryption.js` | Per-owner AES-256-GCM data-key wrapping and authenticated `.yfb` backup encryption/decryption |
 | `shared/fyTaxEngine.js` | Daily accrual allocation and simplified tax estimate |
 | `shared/investmentImport.js`, `shared/systemBackup.js` | Workbook headers, sheet names, and supported backup versions |
 
@@ -160,6 +161,7 @@ There is currently no checked-in `.env.example` template; use the variable table
 | Browser reports a CORS/origin error | Add the exact frontend origin (scheme, host, and port) to `SERVER_ALLOWED_ORIGINS`; in production the API will not start with an empty list. |
 | Renewal/import/restore fails with transaction errors | Use a MongoDB topology that supports transactions; successful API startup alone does not establish that transactions are available. |
 | Workbook upload is rejected for size | Check `SERVER_UPLOAD_MAX_MB` and stay within the configured Multer limit. |
+| Encrypted backup export/restore reports a key configuration error | Set `SERVER_BACKUP_MASTER_KEY` on the backend as the base64 encoding of exactly 32 random bytes. Never put it in a `VITE_` variable. |
 | Detailed health returns 404 | Use an admin session or configure and supply `SERVER_HEALTH_DETAIL_TOKEN`; other callers intentionally see a hidden route. |
 | Google Drive backup is unavailable | Configure the public `VITE_GOOGLE_CLIENT_ID`, ensure the browser can load Google Identity Services, and complete the requested Drive authorization. Local download does not require Drive access. |
 
