@@ -403,7 +403,7 @@ export default function IncomeTaxCalculator({ ownerName, ownerProfile, selectedF
           <small>These figures are used only to show an indicative balance after credits. They are not transmitted to the free API.</small>
         </details>
 
-        <button className="primary-btn" type="submit" disabled={isCalculating || !ownerName || !ownerProfile?.residentialStatus || ownerProfile?.isHuf || ownerProfile?.residentialStatus !== 'resident' || (ownerProfile?.age === null || ownerProfile?.age === undefined || !Number.isInteger(Number(ownerProfile?.age)))}>
+        <button className="primary-btn" type="submit" disabled={isCalculating || !ownerName}>
           {isCalculating ? 'Calculating…' : 'Calculate FY tax'}
         </button>
       </form>
