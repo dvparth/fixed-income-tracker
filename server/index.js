@@ -41,8 +41,10 @@ import { registerSystemRoutes } from './routes/system.js'
 import { createCoreServices } from './services/core.js'
 import { createRequestSchemas } from './services/schemas.js'
 import { createWorkbookServices } from './services/workbooks.js'
+import { createBackupEncryptionService } from './services/backupEncryption.js'
 import { generateInterestEvents } from '../src/features/deposits/depositModel.js'
 import {
+  BackupEncryptionKey,
   Deposit,
   MasterData,
   PortfolioMutationGuard,
@@ -329,9 +331,13 @@ const {
   validateBackupSnapshot,
 } = workbookServices
 
+const backupEncryptionService = createBackupEncryptionService({ BackupEncryptionKey })
+
 const routeDependencies = {
   ...coreServices,
   ...workbookServices,
+  ...backupEncryptionService,
+  BackupEncryptionKey,
   buildDemoPortfolioSnapshot,
   DEMO_ENABLED,
   DEMO_OWNER_ID,
