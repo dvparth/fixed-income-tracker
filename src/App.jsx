@@ -2547,6 +2547,7 @@ function App() {
     dashboardTaxHighlights,
     effectiveTaxSummary,
     effectiveTaxSummaryError,
+    masterData,
     financialYearOptions,
     formatCurrency,
     formatDate,
