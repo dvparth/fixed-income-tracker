@@ -305,7 +305,7 @@ export default function IncomeTaxCalculator({ ownerName, ownerProfile, selectedF
           {!ownerProfile?.residentialStatus || (!ownerProfile?.isHuf && ownerProfile?.age === null) ? (
             <small>Complete the missing details in Masters. Age is required only for an Individual.</small>
           ) : null}
-          {ownerProfile?.isHuf || ownerProfile?.residentialStatus !== 'resident' ? (
+          {ownerProfile && (ownerProfile.isHuf || (ownerProfile.residentialStatus && ownerProfile.residentialStatus !== 'resident')) ? (
             <small>The current free tax calculation service supports Resident Individuals only. The profile is saved, but this taxpayer category or residential status cannot be calculated by this service yet.</small>
           ) : null}
         </div>
