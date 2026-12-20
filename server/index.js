@@ -312,6 +312,7 @@ const workbookServices = createWorkbookServices({
   ExcelJS,
   INVESTMENT_IMPORT_SHEET_NAME,
   SUPPORTED_BACKUP_WORKBOOK_VERSIONS,
+  UPLOAD_MAX_BYTES,
   canonicalizeDepositAgainstMasterData: coreServices.canonicalizeDepositAgainstMasterData,
   createMasterId: coreServices.createMasterId,
   depositWriteBodySchemaBase: coreServices.depositWriteBodySchemaBase,
