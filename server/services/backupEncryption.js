@@ -177,5 +177,6 @@ export const createBackupEncryptionService = ({
     decryptBackupBuffer,
     encryptBackupBuffer,
     getUserDataKey,
+    isEncryptedBackupBuffer,
   }
 }
