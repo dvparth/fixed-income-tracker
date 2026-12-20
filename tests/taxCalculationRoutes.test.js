@@ -260,6 +260,20 @@ test('tax calculation converts calculation endpoint timeout into a 504 response'
   })
 })
 
+test('tax calculation preserves the provider rate-limit response code', async () => {
+  const { invoke } = createHarness({
+    owner: { name: 'Mummy', isHuf: false, age: 66, residentialStatus: 'resident' },
+  })
+  await withFetch(async (url) => String(url).endsWith('/version')
+    ? { ok: true, json: async () => ({ rules: [] }) }
+    : { ok: false, status: 429, json: async () => ({ error: 'Rate limit reached' }) }, async () => {
+    const response = await invoke()
+    assert.equal(response.statusCode, 429)
+    assert.equal(response.body.code, 'TAX_API_RATE_LIMITED')
+    assert.equal(response.body.message, 'Rate limit reached')
+  })
+})
+
 test('tax calculation handles non-success provider version and calculation responses', async (t) => {
   const owner = { name: 'Mummy', isHuf: false, age: 66, residentialStatus: 'resident' }
   await t.test('version endpoint returns an error', async () => {
