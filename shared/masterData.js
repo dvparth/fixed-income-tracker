@@ -88,8 +88,8 @@ const normalizeOwners = (owners = []) =>
           ownerType: OWNER_TYPE_OPTIONS.includes(String(owner.ownerType || '').trim())
             ? String(owner.ownerType || '').trim()
             : 'Individual',
-          isHuf: owner.isHuf === true,
-          age: owner.isHuf === true || owner.age === '' || owner.age === null || owner.age === undefined || !Number.isInteger(Number(owner.age)) || Number(owner.age) < 0 || Number(owner.age) > 120
+          isHuf: owner.isHuf === true || String(owner.ownerType || '').trim().toLowerCase() === 'huf',
+          age: (owner.isHuf === true || String(owner.ownerType || '').trim().toLowerCase() === 'huf') || owner.age === '' || owner.age === null || owner.age === undefined || !Number.isInteger(Number(owner.age)) || Number(owner.age) < 0 || Number(owner.age) > 120
             ? null
             : Number(owner.age),
           residentialStatus: RESIDENTIAL_STATUS_OPTIONS.some((status) => status.value === String(owner.residentialStatus || '').trim())
