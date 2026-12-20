@@ -52,7 +52,7 @@ const createHarness = ({ owner, summary = ownerSummary } = {}) => {
     return response
   }
 
-  return { invoke }
+  return { invoke, routes }
 }
 
 const withFetch = async (implementation, run) => {
@@ -64,6 +64,22 @@ const withFetch = async (implementation, run) => {
     globalThis.fetch = originalFetch
   }
 }
+
+
+test('tax-estimation route builds a summary from owner-scoped deposits and master data', async () => {
+  const harness = createHarness({ owner: { name: 'Mummy' } })
+  const response = {
+    body: undefined,
+    json(body) { this.body = body },
+  }
+
+  await harness.routes['GET /api/tax-estimation']({
+    query: { fy: '2026-27' },
+    portfolioContext: { ownerUserId: 'portfolio-1', isOwner: true },
+  }, response)
+
+  assert.deepEqual(response.body, { ownerWiseSummary: [ownerSummary] })
+})
 
 test('tax calculation rejects an owner with an incomplete master profile', async () => {
   const { invoke } = createHarness({
