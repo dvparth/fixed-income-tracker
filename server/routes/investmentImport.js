@@ -161,8 +161,15 @@ export const registerInvestmentImportRoutes = (app, dependencies) => {
             const srNo = Number(deposit.srNo)
             return Number.isFinite(srNo) ? Math.max(max, srNo) : max
           }, 0)
-          confirmedMasterChanges = buildImportMasterChanges(currentValidation.validRows, masterData)
-          const nextMasterData = mergeMasterDataForImport(masterData, confirmedMasterChanges)
+          // Master data can also change while this import waits for the owner lock.
+          // Re-read it inside the same transaction so a concurrent import or edit
+          // cannot be overwritten by the stale preflight snapshot.
+          const currentMasterData = await getMasterData(request.portfolioContext.ownerUserId, {
+            createIfMissing: request.portfolioContext.isOwner || request.sessionUser.systemRole === 'admin',
+            session,
+          })
+          confirmedMasterChanges = buildImportMasterChanges(currentValidation.validRows, currentMasterData)
+          const nextMasterData = mergeMasterDataForImport(currentMasterData, confirmedMasterChanges)
 
           await MasterData.findOneAndUpdate(
             { ownerUserId: request.portfolioContext.ownerUserId },
