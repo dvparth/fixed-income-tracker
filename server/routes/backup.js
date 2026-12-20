@@ -7,6 +7,9 @@ export const registerBackupRoutes = (app, dependencies) => {
     buildBackupFilename,
     buildBackupWorkbookBuffer,
     getBackupSourceStatus,
+    decryptBackupBuffer,
+    encryptBackupBuffer,
+    isEncryptedBackupBuffer,
     getMasterData,
     importRateLimiter,
     importUpload,
@@ -24,6 +27,29 @@ export const registerBackupRoutes = (app, dependencies) => {
     validateRequest,
     writeAdminAuditLog
   } = dependencies
+
+  const decodeUploadedBackup = async (request) => {
+    const encrypted = isEncryptedBackupBuffer(request.file.buffer)
+    const filename = String(request.file.originalname || '').toLowerCase()
+    if (filename.endsWith('.yfb') && !encrypted) {
+      throw new Error('The encrypted backup file is invalid or incomplete.')
+    }
+    if (!encrypted) {
+      return { workbookBuffer: request.file.buffer, sourceOwnerUserId: null }
+    }
+    return decryptBackupBuffer(
+      request.file.buffer,
+      request.portfolioContext.ownerUserId,
+      { allowForeignOwner: request.sessionUser.systemRole === 'admin' },
+    )
+  }
+
+  const validateEncryptedSourceIdentity = (decoded, parsed) => {
+    const workbookOwnerId = String(parsed.sourcePortfolio?.ownerUserId || '').trim()
+    if (decoded.sourceOwnerUserId && workbookOwnerId && decoded.sourceOwnerUserId !== workbookOwnerId) {
+      throw new Error('The encrypted backup header does not match its workbook portfolio identity.')
+    }
+  }
 
   app.get(
     '/api/data-backup/export',
@@ -46,15 +72,17 @@ export const registerBackupRoutes = (app, dependencies) => {
         salarySavings,
       })
 
-      response.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${buildBackupFilename(request.portfolioContext.ownerDisplayName || 'portfolio')}"`,
+      const encryptedBuffer = await encryptBackupBuffer(
+        workbookBuffer,
+        request.portfolioContext.ownerUserId,
       )
-      response.setHeader(
-        'Content-Type',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      )
-      response.send(workbookBuffer)
+      const filename = buildBackupFilename(
+        request.portfolioContext.ownerDisplayName || 'portfolio',
+      ).replace(/\\.xlsx$/i, '.yfb')
+      response.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
+      response.setHeader('Content-Type', 'application/vnd.yieldflow.encrypted-backup')
+      response.setHeader('Cache-Control', 'no-store')
+      response.send(encryptedBuffer)
     },
   )
 
@@ -72,11 +100,18 @@ export const registerBackupRoutes = (app, dependencies) => {
         return
       }
 
-      if (!request.file.originalname?.toLowerCase().endsWith('.xlsx')) {
-        response.status(400).json({ message: 'Only .xlsx backup files are supported.' })
+      const isEncrypted = isEncryptedBackupBuffer(request.file.buffer)
+      const filename = String(request.file.originalname || '').toLowerCase()
+      if (!filename.endsWith('.xlsx') && !filename.endsWith('.yfb')) {
+        response.status(400).json({ message: 'Choose a .yfb encrypted YieldFlow backup or a legacy .xlsx backup.' })
+        return
+      }
+      if (filename.endsWith('.yfb') !== isEncrypted) {
+        response.status(400).json({ message: 'The selected backup file format is invalid.' })
         return
       }
       if (
+        !isEncrypted &&
         request.file.mimetype &&
         !['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip'].includes(request.file.mimetype)
       ) {
@@ -85,7 +120,9 @@ export const registerBackupRoutes = (app, dependencies) => {
       }
 
       try {
-        const parsed = await parseBackupWorkbook(request.file.buffer)
+        const decoded = await decodeUploadedBackup(request)
+        const parsed = await parseBackupWorkbook(decoded.workbookBuffer)
+        validateEncryptedSourceIdentity(decoded, parsed)
         const existingSalarySavings = parsed.salarySavingsSheetPresent
           ? []
           : await SalarySaving.find({ ownerUserId: request.portfolioContext.ownerUserId }).lean()
@@ -107,9 +144,11 @@ export const registerBackupRoutes = (app, dependencies) => {
           ),
           ...validation,
         })
-      } catch {
-        response.status(400).json({
-          message: 'The backup workbook could not be parsed safely.',
+      } catch (error) {
+        response.status(error.statusCode || 400).json({
+          message: error.statusCode === 403
+            ? error.message
+            : 'The backup file could not be decrypted or parsed safely.',
         })
       }
     },
@@ -129,11 +168,18 @@ export const registerBackupRoutes = (app, dependencies) => {
         return
       }
 
-      if (!request.file.originalname?.toLowerCase().endsWith('.xlsx')) {
-        response.status(400).json({ message: 'Only .xlsx backup files are supported.' })
+      const isEncrypted = isEncryptedBackupBuffer(request.file.buffer)
+      const filename = String(request.file.originalname || '').toLowerCase()
+      if (!filename.endsWith('.xlsx') && !filename.endsWith('.yfb')) {
+        response.status(400).json({ message: 'Choose a .yfb encrypted YieldFlow backup or a legacy .xlsx backup.' })
+        return
+      }
+      if (filename.endsWith('.yfb') !== isEncrypted) {
+        response.status(400).json({ message: 'The selected backup file format is invalid.' })
         return
       }
       if (
+        !isEncrypted &&
         request.file.mimetype &&
         !['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip'].includes(request.file.mimetype)
       ) {
@@ -144,7 +190,9 @@ export const registerBackupRoutes = (app, dependencies) => {
       let validation
       let existingSalarySavings
       try {
-        const parsed = await parseBackupWorkbook(request.file.buffer)
+        const decoded = await decodeUploadedBackup(request)
+        const parsed = await parseBackupWorkbook(decoded.workbookBuffer)
+        validateEncryptedSourceIdentity(decoded, parsed)
         existingSalarySavings = await SalarySaving.find({
           ownerUserId: request.portfolioContext.ownerUserId,
         }).lean()
@@ -153,9 +201,11 @@ export const registerBackupRoutes = (app, dependencies) => {
           existingSalarySavings: parsed.salarySavingsSheetPresent ? [] : existingSalarySavings,
           authenticatedOwnerUserId: request.portfolioContext.ownerUserId,
         })
-      } catch {
-        response.status(400).json({
-          message: 'The backup workbook could not be parsed safely.',
+      } catch (error) {
+        response.status(error.statusCode || 400).json({
+          message: error.statusCode === 403
+            ? error.message
+            : 'The backup file could not be decrypted or parsed safely.',
         })
         return
       }
