@@ -113,7 +113,7 @@ export const registerSalarySavingRoutes = (app, dependencies) => {
       String(investmentsById.get(allocation.investmentId)?.status || '').toLowerCase() === 'closed',
     )
     if (unavailableInvestment) {
-      throw new Error('Closed investments are history only and cannot receive new salary allocations.')
+      throw Object.assign(new Error('Closed investments are history only and cannot receive new salary allocations.'), { statusCode: 400 })
     }
     const submittedInvestmentIds = new Set(submittedAllocations.map((item) => item.investmentId))
     const historicalAllocations = (existingSaving?.investmentAllocations || []).filter((item) => {
@@ -128,11 +128,11 @@ export const registerSalarySavingRoutes = (app, dependencies) => {
       ...currentAllocations,
     ].reduce((sum, item) => sum + Number(item.amount || 0), 0)
     if (allocated > parsed.amount + 0.0001) {
-      throw new Error('Invested and unavailable amounts cannot exceed the monthly savings amount.')
+      throw Object.assign(new Error('Invested and unavailable amounts cannot exceed the monthly savings amount.'), { statusCode: 400 })
     }
     const submittedIds = [...new Set(submittedAllocations.map((item) => item.investmentId))]
     if (submittedIds.length > 0 && submittedIds.some((investmentId) => !investmentsById.has(investmentId))) {
-        throw new Error('One or more selected investments are unavailable.')
+        throw Object.assign(new Error('One or more selected investments are unavailable.'), { statusCode: 400 })
     }
     const activeInvestmentIds = submittedIds.filter((investmentId) =>
       String(investmentsById.get(investmentId)?.status || '').toLowerCase() !== 'closed',
@@ -164,7 +164,7 @@ export const registerSalarySavingRoutes = (app, dependencies) => {
       )
       if (overAllocated) {
         const linkedAmount = linkedByInvestment.get(overAllocated.id) || 0
-        throw new Error(`Salary links for ${overAllocated.bankName || 'this investment'} cannot exceed its investment amount (${Number(overAllocated.principalAmount || 0)}). Currently linked: ${linkedAmount}.`)
+        throw Object.assign(new Error(`Salary links for ${overAllocated.bankName || 'this investment'} cannot exceed its investment amount (${Number(overAllocated.principalAmount || 0)}). Currently linked: ${linkedAmount}.`), { statusCode: 400 })
       }
     }
     return { ...parsed, unavailable, investmentAllocations }
@@ -244,7 +244,18 @@ export const registerSalarySavingRoutes = (app, dependencies) => {
       }
       response.status(201).json(await normalizeSalarySavingForOwner(created.toObject(), request.portfolioContext.ownerUserId))
     } catch (error) {
-      response.status(error?.code === 11000 ? 409 : 400).json({ message: error?.code === 11000 ? 'A savings record already exists for this month.' : error.message })
+      if (error?.code === 11000) {
+        response.status(409).json({
+          message: 'A savings record already exists for this month.',
+          requestId: request.requestId,
+        })
+        return
+      }
+      if (error?.statusCode === 400) {
+        response.status(400).json({ message: error.message, requestId: request.requestId })
+        return
+      }
+      throw error
     }
   })
 
@@ -308,7 +319,18 @@ export const registerSalarySavingRoutes = (app, dependencies) => {
       }
       response.json(await normalizeSalarySavingForOwner(updated, request.portfolioContext.ownerUserId))
     } catch (error) {
-      response.status(error?.code === 11000 ? 409 : 400).json({ message: error?.code === 11000 ? 'A savings record already exists for this month.' : error.message })
+      if (error?.code === 11000) {
+        response.status(409).json({
+          message: 'A savings record already exists for this month.',
+          requestId: request.requestId,
+        })
+        return
+      }
+      if (error?.statusCode === 400) {
+        response.status(400).json({ message: error.message, requestId: request.requestId })
+        return
+      }
+      throw error
     }
   })
 }
