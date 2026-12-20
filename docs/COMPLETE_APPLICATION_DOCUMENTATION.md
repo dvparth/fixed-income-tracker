@@ -116,7 +116,7 @@ There is currently no checked-in `.env.example` template; use the variable table
 | `SERVER_COOKIE_SECURE` | Cookie Secure flag; inferred from production if unset. `none` requires HTTPS/Secure in browsers. |
 | `SERVER_SESSION_COOKIE_NAME` | Session cookie name; defaults to `yieldflow_session`. |
 | `SERVER_SESSION_TTL_DAYS` | Session lifetime; defaults to 30 days. |
-| `SERVER_UPLOAD_MAX_MB` | In-memory upload limit; defaults to 5 MB. |
+| `SERVER_UPLOAD_MAX_MB` | Maximum parsed workbook payload; defaults to 5 MB. Multipart upload permits an additional 1 KB for the encrypted `.yfb` envelope header. |
 | `SERVER_BACKUP_PREVIEW_ROW_LIMIT` | Backup preview row limit; defaults to 8. |
 | `SERVER_CSRF_STRICT_ORIGIN` | Enforces Origin/Referer checks on writes; defaults to `true`. |
 | `SERVER_TRUST_PROXY` | Trust one proxy hop when `true`; set only when deployment topology requires it. |
