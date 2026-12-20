@@ -1739,7 +1739,8 @@ test('unexpected salary persistence failures use the common 500 error handler', 
     findOneAndUpdate: SalarySaving.findOneAndUpdate,
   }
 
-  await t.test('create failure', async () => {
+  try {
+    await t.test('create failure', async () => {
     SalarySaving.create = async () => { throw new Error('database connection details must not leak') }
     const response = await authenticatedRequest('post', `/api/salary-savings?ownerUserId=${ownerUserId}`)
       .set('Origin', 'https://app.example.test')
@@ -1773,9 +1774,11 @@ test('unexpected salary persistence failures use the common 500 error handler', 
     assert.doesNotMatch(JSON.stringify(response.body), /database connection details/)
   })
 
-  SalarySaving.create = originals.create
-  SalarySaving.findOne = originals.findOne
-  SalarySaving.findOneAndUpdate = originals.findOneAndUpdate
+  } finally {
+    SalarySaving.create = originals.create
+    SalarySaving.findOne = originals.findOne
+    SalarySaving.findOneAndUpdate = originals.findOneAndUpdate
+  }
 })
 
 test('workbook parser honours configured upload limits consistently', () => {
