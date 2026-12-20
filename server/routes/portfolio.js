@@ -371,8 +371,6 @@ export const registerPortfolioRoutes = (app, dependencies) => {
 
 
   const taxCalculationBodySchema = z.object({
-    age: z.number().int().min(0).max(120),
-    residentialStatus: z.literal('resident'),
     accountingBasis: z.enum(['accrual', 'cash']),
     regime: z.enum(['new', 'old', 'both']).default('both'),
     income: z.object({
@@ -486,6 +484,40 @@ export const registerPortfolioRoutes = (app, dependencies) => {
         return;
       }
 
+      const ownerProfile = (masterData.owners || []).find((owner) => {
+        const names = [owner.name, ...(owner.aliases || [])]
+        return names.some((name) => String(name || '').trim().toLowerCase() ===
+          String(ownerSummary.ownerName || '').trim().toLowerCase())
+      })
+      if (!ownerProfile || !ownerProfile.residentialStatus ||
+          (!ownerProfile.isHuf && (ownerProfile.age === null || ownerProfile.age === undefined))) {
+        response.status(422).json({
+          code: 'TAX_PROFILE_INCOMPLETE',
+          message: 'Complete this owner’s tax profile in Masters: answer whether the owner is an HUF, select residential tax status, and enter age for an Individual.',
+          fy: fy.label,
+          interestSummary: ownerSummary,
+        })
+        return
+      }
+      if (ownerProfile.isHuf) {
+        response.status(422).json({
+          code: 'UNSUPPORTED_HUF_TAX_CALCULATION',
+          message: 'The current free tax calculation service supports Individual calculations only. The HUF profile is saved, but this service cannot calculate HUF tax yet.',
+          fy: fy.label,
+          interestSummary: ownerSummary,
+        })
+        return
+      }
+      if (ownerProfile.residentialStatus !== 'resident') {
+        response.status(422).json({
+          code: 'UNSUPPORTED_RESIDENTIAL_STATUS',
+          message: 'The current free tax calculation service supports Resident Individuals only. It cannot yet calculate tax for Resident but Not Ordinarily Resident or Non-Resident taxpayers.',
+          fy: fy.label,
+          interestSummary: ownerSummary,
+        })
+        return
+      }
+
       const accountingBasis = request.body.accountingBasis;
       const depositInterestAmount = Number(
         accountingBasis === 'cash'
@@ -516,7 +548,7 @@ export const registerPortfolioRoutes = (app, dependencies) => {
       // to inspect the API result. The response and UI label the result clearly.
       const apiRequest = {
         fy: fy.label,
-        age: request.body.age,
+        age: ownerProfile.age,
         regime: request.body.regime,
         income: {
           ...request.body.income,
@@ -571,7 +603,7 @@ export const registerPortfolioRoutes = (app, dependencies) => {
         privacy: {
           sentToProvider: [
             'financial year',
-            'age',
+            'age from the saved owner profile',
             'selected tax regime',
             'non-identifying income and deduction amounts',
             'aggregate FY interest from the selected owner’s investments',
