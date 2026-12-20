@@ -497,7 +497,8 @@ export default function MastersView({
                             <strong>{owner.name || 'New owner'}</strong>
                             {owner.aliasesText ? <small>{owner.aliasesText}</small> : null}
                           </div>
-                          <span>{owner.ownerType || 'Individual'}</span>
+                          <span>{owner.isHuf ? 'HUF' : 'Individual'}</span>
+                          <span>{owner.residentialStatus || 'Residential status not set'}</span>
                           <span>{asPercentText(owner.taxSlabRate)}</span>
                           <button
                             type="button"
