@@ -149,7 +149,7 @@ Test and lint commands:
 
 ## Verification status
 
-At the time of this audit:
+Historical verification snapshot (these checks were recorded during the original audit and were not rerun as part of the documentation refresh; do not interpret them as the current CI status):
 - `npm run lint` passes.
 - `npm run build` passes.
 - `npm test` passes 98 tests, with 1 environment-dependent import test skipped.
