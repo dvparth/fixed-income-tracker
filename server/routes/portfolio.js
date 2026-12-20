@@ -520,10 +520,26 @@ export const registerPortfolioRoutes = (app, dependencies) => {
       );
 
       const providerBaseUrl = 'https://ca.lsync.io/api/public/calc';
-      const versionResponse = await fetch(`${providerBaseUrl}/version`, {
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(10000),
-      });
+      let versionResponse;
+      try {
+        versionResponse = await fetch(`${providerBaseUrl}/version`, {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(10000),
+        });
+      } catch (error) {
+        const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+        response.status(timedOut ? 504 : 502).json({
+          code: timedOut ? 'TAX_API_TIMEOUT' : 'TAX_API_UNAVAILABLE',
+          message: timedOut
+            ? 'The tax calculation service took too long to respond while checking its rule versions. Please try again.'
+            : 'The tax calculation service is temporarily unreachable. Please try again later.',
+          fy: fy.label,
+          interestSummary: ownerSummary,
+          accountingBasis,
+          taxableInterestUsed: depositInterestAmount,
+        });
+        return;
+      }
       if (!versionResponse.ok) {
         response.status(502).json({
           code: 'TAX_API_VERSION_UNAVAILABLE',
@@ -552,12 +568,28 @@ export const registerPortfolioRoutes = (app, dependencies) => {
         ...(request.body.hra ? { hra: request.body.hra } : {}),
       };
 
-      const calculationResponse = await fetch(`${providerBaseUrl}/income-tax`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify(apiRequest),
-        signal: AbortSignal.timeout(15000),
-      });
+      let calculationResponse;
+      try {
+        calculationResponse = await fetch(`${providerBaseUrl}/income-tax`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify(apiRequest),
+          signal: AbortSignal.timeout(15000),
+        });
+      } catch (error) {
+        const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+        response.status(timedOut ? 504 : 502).json({
+          code: timedOut ? 'TAX_API_TIMEOUT' : 'TAX_API_UNAVAILABLE',
+          message: timedOut
+            ? 'The tax calculation service took too long to calculate your tax. Please try again.'
+            : 'The tax calculation service is temporarily unreachable. Please try again later.',
+          fy: fy.label,
+          interestSummary: ownerSummary,
+          accountingBasis,
+          taxableInterestUsed: depositInterestAmount,
+        });
+        return;
+      }
       const calculationPayload = await calculationResponse.json().catch(() => null);
       if (
         !calculationResponse.ok ||
