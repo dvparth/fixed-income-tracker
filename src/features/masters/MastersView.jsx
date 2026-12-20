@@ -17,6 +17,9 @@ const toEditableOwners = (owners = []) =>
     id: owner.id || '',
     name: owner.name || '',
     ownerType: owner.ownerType || 'Individual',
+    isHuf: owner.isHuf === true,
+    age: owner.age === null || owner.age === undefined ? '' : String(owner.age),
+    residentialStatus: owner.residentialStatus || '',
     taxSlabRate:
       owner.taxSlabRate === '' || owner.taxSlabRate === null || owner.taxSlabRate === undefined
         ? ''
@@ -37,6 +40,9 @@ const createBlankOwner = () => ({
   id: '',
   name: '',
   ownerType: 'Individual',
+  isHuf: false,
+  age: '',
+  residentialStatus: '',
   taxSlabRate: '',
   aliasesText: '',
 })
@@ -129,6 +135,9 @@ const sanitizeMasterData = (formState) => ({
       id: owner.id || undefined,
       name: String(owner.name || '').trim(),
       ownerType: String(owner.ownerType || 'Individual').trim() || 'Individual',
+      isHuf: owner.isHuf === true,
+      age: owner.isHuf || owner.age === '' ? null : Number(owner.age),
+      residentialStatus: String(owner.residentialStatus || '').trim(),
       taxSlabRate:
         owner.taxSlabRate === '' || owner.taxSlabRate === null || owner.taxSlabRate === undefined
           ? 0
@@ -522,6 +531,50 @@ export default function MastersView({
                                       {ownerType}
                                     </option>
                                   ))}
+                                </select>
+                              </label>
+                              <label className="field">
+                                <span>Is this owner an HUF?</span>
+                                <select
+                                  value={owner.isHuf ? 'yes' : 'no'}
+                                  disabled={isReadOnly}
+                                  onChange={(event) => {
+                                    const isHuf = event.target.value === 'yes'
+                                    updateOwner(owner.key, 'isHuf', isHuf)
+                                    if (isHuf) updateOwner(owner.key, 'age', '')
+                                  }}
+                                >
+                                  <option value="no">No — Individual</option>
+                                  <option value="yes">Yes — HUF</option>
+                                </select>
+                                <small className="field-help">HUF means Hindu Undivided Family. Age is not required for an HUF.</small>
+                              </label>
+                              {!owner.isHuf ? (
+                                <label className="field">
+                                  <span>Age (update manually)</span>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max="120"
+                                    step="1"
+                                    value={owner.age}
+                                    disabled={isReadOnly}
+                                    onChange={(event) => updateOwner(owner.key, 'age', event.target.value)}
+                                    placeholder="Enter current age"
+                                  />
+                                </label>
+                              ) : null}
+                              <label className="field">
+                                <span>Residential tax status</span>
+                                <select
+                                  value={owner.residentialStatus}
+                                  disabled={isReadOnly}
+                                  onChange={(event) => updateOwner(owner.key, 'residentialStatus', event.target.value)}
+                                >
+                                  <option value="">Select residential status</option>
+                                  <option value="resident">Resident</option>
+                                  <option value="rnor">Resident but Not Ordinarily Resident</option>
+                                  <option value="non-resident">Non-Resident</option>
                                 </select>
                               </label>
                               <label className="field">
