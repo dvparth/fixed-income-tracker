@@ -57,7 +57,7 @@ const sanitizeFilenamePart = (value) =>
     .replace(/^-+|-+$/g, '') || 'portfolio'
 
 const buildStableDriveBackupFilename = ({ ownerUserId, portfolioLabel }) =>
-  `yieldflow-backup-${sanitizeFilenamePart(portfolioLabel)}-${String(ownerUserId || 'portfolio').trim().toLowerCase()}.xlsx`
+  `yieldflow-backup-${sanitizeFilenamePart(portfolioLabel)}-${String(ownerUserId || 'portfolio').trim().toLowerCase()}.yfb`
 
 const triggerDownload = (blob, filename) => {
   const url = URL.createObjectURL(blob)
@@ -106,9 +106,9 @@ export default function BackupRestorePanel({
   const isDriveDestination = backupDestination === 'drive'
   const backupDescription = isDriveDestination
     ? `Create a full snapshot of ${portfolioLabel} and keep one managed backup file in Google Drive. Google Drive can keep version history as that file is updated over time.`
-    : `Create a full snapshot of ${portfolioLabel} and download it to this device as an Excel backup file.`
+    : `Create a full snapshot of ${portfolioLabel} and download it to this device as an encrypted YieldFlow backup file.`
 
-  const fetchBackupFile = async (fallbackFilename = 'yieldflow-backup.xlsx') => {
+  const fetchBackupFile = async (fallbackFilename = 'yieldflow-backup.yfb') => {
     const response = await fetch(getApiUrl(buildOwnerScopedPath('/api/data-backup/export', ownerUserId)), {
       credentials: 'include',
     })
@@ -190,7 +190,7 @@ export default function BackupRestorePanel({
     const body = new Blob(
       [
         `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`,
-        `--${boundary}\r\nContent-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n`,
+        `--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`,
         blob,
         `\r\n--${boundary}--`,
       ],
@@ -354,14 +354,14 @@ export default function BackupRestorePanel({
     try {
       setIsRestoring(true)
       setFeedback(null)
-      const preRestoreBackupFile = await fetchBackupFile('yieldflow-pre-restore-backup.xlsx')
+      const preRestoreBackupFile = await fetchBackupFile('yieldflow-pre-restore-backup.yfb')
       triggerDownload(preRestoreBackupFile.blob, preRestoreBackupFile.filename)
       const result = await uploadFile('/api/data-backup/restore', {
         confirmSourceIdentity: String(!needsSourceConfirmation || confirmSourceIdentity),
       })
       setFeedback({
         type: 'success',
-        message: 'Backup restored successfully. A backup of your previous data was downloaded first.',
+        message: 'Backup restored successfully. An encrypted backup of your previous data was downloaded first.',
       })
       setPreviewResult(null)
       setSelectedFile(null)
@@ -416,7 +416,7 @@ export default function BackupRestorePanel({
           ) : (
             <div className="backup-drive-note">
               <strong>Device download</strong>
-              <small>Your backup will be downloaded to this device as an Excel file.</small>
+              <small>Your backup will be downloaded to this device as an encrypted backup file.</small>
             </div>
           )}
           <button
@@ -448,7 +448,7 @@ export default function BackupRestorePanel({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".xlsx"
+              accept=".yfb,.xlsx"
               onChange={(event) => {
                 setSelectedFile(event.target.files?.[0] || null)
                 setPreviewResult(null)
@@ -621,7 +621,7 @@ export default function BackupRestorePanel({
               <strong>This will replace portfolio data.</strong>
               <p>
                 Investments, salary savings, and reference data for {portfolioLabel} will be
-                overwritten. A backup of your current data will be downloaded automatically before
+                overwritten. An encrypted backup of your current data will be downloaded automatically before
                 restore starts.
               </p>
               <label className="checkbox-field">
@@ -682,7 +682,7 @@ export default function BackupRestorePanel({
               <div className="backup-warning-card">
                 <strong>Your current data will be protected first.</strong>
                 <p>
-                  Before restore starts, YieldFlow will download a backup of your current data to
+                  Before restore starts, YieldFlow will download an encrypted backup of your current data to
                   this device.
                 </p>
               </div>
