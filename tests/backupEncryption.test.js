@@ -91,6 +91,17 @@ test('rejects tampered, truncated, and unsupported encrypted backup files', asyn
   )
 })
 
+test('does not silently generate a replacement key when an old backup key is missing', async () => {
+  records.clear()
+  const encrypted = await service.encryptBackupBuffer(Buffer.from('old backup'), 'owner-lost-key')
+  records.delete('owner-lost-key')
+  await assert.rejects(
+    service.decryptBackupBuffer(encrypted, 'owner-lost-key'),
+    /encryption key required to restore.*unavailable/i,
+  )
+  assert.equal(records.has('owner-lost-key'), false)
+})
+
 test('rejects missing or invalid Render master key configuration', async () => {
   const invalidService = createBackupEncryptionService({
     BackupEncryptionKey,
