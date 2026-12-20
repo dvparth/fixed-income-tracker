@@ -14,6 +14,7 @@ process.env.SERVER_GOOGLE_CLIENT_ID = 'backup-sandbox.apps.example.test'
 process.env.SERVER_SESSION_SECRET = 'backup-sandbox-session-secret-at-least-32-characters'
 process.env.SERVER_ALLOWED_ORIGINS = 'https://backup-sandbox.example.test'
 process.env.SERVER_SESSION_COOKIE_NAME = '__Host-yieldflow_session'
+process.env.SERVER_BACKUP_MASTER_KEY = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
 
 const { default: app, buildBackupWorkbookBuffer } = await import('../server/index.js')
 const ownerUserId = '65f0000000000000000000a1'
@@ -21,6 +22,7 @@ const sessionToken = 'synthetic-backup-sandbox-session'
 const sessionHash = createHmac('sha256', process.env.SERVER_SESSION_SECRET)
   .update(sessionToken)
   .digest('hex')
+const BackupEncryptionKey = mongoose.model('BackupEncryptionKey')
 const Deposit = mongoose.model('Deposit')
 const SalarySaving = mongoose.model('SalarySaving')
 const MasterData = mongoose.model('MasterData')
@@ -32,6 +34,7 @@ const store = {
   deposits: [],
   salarySavings: [],
   masterData: null,
+  backupEncryptionKeys: new Map(),
 }
 
 const clone = (value) => structuredClone(value)
@@ -102,6 +105,18 @@ withOriginal(SalarySaving.collection, 'insertMany', async (rows) => {
   store.salarySavings.push(...clone(rows))
 })
 withOriginal(MasterData, 'findOne', () => chain(() => store.masterData))
+withOriginal(BackupEncryptionKey, 'findOne', (query = {}) => chain(() =>
+  store.backupEncryptionKeys.get(query.ownerUserId) || null,
+))
+withOriginal(BackupEncryptionKey, 'create', async (record) => {
+  if (store.backupEncryptionKeys.has(record.ownerUserId)) {
+    const error = new Error('duplicate backup key')
+    error.code = 11000
+    throw error
+  }
+  store.backupEncryptionKeys.set(record.ownerUserId, clone(record))
+  return clone(record)
+})
 withOriginal(MasterData, 'findOneAndUpdate', async (_query, update) => {
   store.masterData = clone(update)
   return store.masterData
@@ -236,25 +251,14 @@ test('sandbox exports, previews, replaces, and verifies a synthetic portfolio wi
     .buffer(true)
     .parse(parseBinary)
     .expect(200)
-  assert.ok(Buffer.isBuffer(exported.body), 'export endpoint should return an XLSX buffer')
-  assert.match(exported.headers['content-type'], /spreadsheetml\.sheet/)
-  const exportedWorkbook = new ExcelJS.Workbook()
-  await exportedWorkbook.xlsx.load(exported.body)
-  assert.deepEqual(exportedWorkbook.worksheets.map((sheet) => sheet.name), [
-    'Metadata',
-    'Owners',
-    'Institutions',
-    'Branches',
-    'InstrumentTypes',
-    'Deposits',
-    'Salary Savings',
-  ])
-  assert.equal(exportedWorkbook.getWorksheet('Deposits').rowCount, 2)
-  assert.equal(exportedWorkbook.getWorksheet('Salary Savings').rowCount, 2)
+  assert.ok(Buffer.isBuffer(exported.body), 'export endpoint should return an encrypted backup buffer')
+  assert.match(exported.headers['content-type'], /yieldflow\.encrypted-backup/)
+  assert.equal(exported.body.subarray(0, 8).toString('ascii'), 'YFLOWBK1')
+  assert.equal(store.backupEncryptionKeys.size, 1, 'export should create one encrypted per-user key record')
 
   const preview = await authenticatedRequest('post', route('/api/data-backup/preview'))
     .set('Origin', 'https://backup-sandbox.example.test')
-    .attach('file', exported.body, 'synthetic-backup.xlsx')
+    .attach('file', exported.body, 'synthetic-backup.yfb')
     .expect((response) => {
       assert.equal(response.status, 200, JSON.stringify(response.body))
     })
@@ -284,7 +288,7 @@ test('sandbox exports, previews, replaces, and verifies a synthetic portfolio wi
   const restored = await authenticatedRequest('post', route('/api/data-backup/restore'))
     .set('Origin', 'https://backup-sandbox.example.test')
     .field('confirmSourceIdentity', 'true')
-    .attach('file', exported.body, 'synthetic-backup.xlsx')
+    .attach('file', exported.body, 'synthetic-backup.yfb')
     .expect((response) => {
       assert.equal(response.status, 200, JSON.stringify(response.body))
     })
@@ -457,7 +461,7 @@ test('sandbox imports and re-exports an attached backup workbook without MongoDB
 
   const roundTrip = await authenticatedRequest('post', route('/api/data-backup/preview'))
     .set('Origin', 'https://backup-sandbox.example.test')
-    .attach('file', exported.body, 'sandbox-round-trip.xlsx')
+    .attach('file', exported.body, 'sandbox-round-trip.yfb')
     .expect((response) => {
       assert.equal(response.status, 200, 'exported backup should pass sandbox preview')
     })

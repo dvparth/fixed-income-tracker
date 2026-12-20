@@ -47,17 +47,19 @@ Important modules:
 | `server/services/schemas.js` | Zod request and backup schemas |
 | `server/services/core.js` | Session/auth middleware, portfolio access, import normalization, cash validation, and common helpers |
 | `server/services/workbooks.js` | ExcelJS parsing, workbook construction, and backup validation |
+| `server/services/backupEncryption.js` | Per-owner AES-256-GCM data-key wrapping and authenticated `.yfb` backup encryption/decryption |
 | `shared/fyTaxEngine.js` | Daily accrual allocation and simplified tax estimate |
 | `shared/investmentImport.js`, `shared/systemBackup.js` | Workbook headers, sheet names, and supported backup versions |
 
-Request flow: the API loads the cookie session, applies request ID/security middleware, validates route input with Zod, resolves portfolio access when needed, performs the route operation, and serializes JSON or an `.xlsx` response. Validation errors commonly include `message`, `requestId`, and `issues`; unexpected errors are logged server-side and returned as a generic 500 response with a request ID. See the [API reference](./API_REFERENCE.md) for all implemented routes.
+Request flow: the API loads the cookie session, applies request ID/security middleware, validates route input with Zod, resolves portfolio access when needed, performs the route operation, and serializes JSON or an encrypted `.yfb` backup response. Validation errors commonly include `message`, `requestId`, and `issues`; unexpected errors are logged server-side and returned as a generic 500 response with a request ID. See the [API reference](./API_REFERENCE.md) for all implemented routes.
 
 ### External integrations and dependencies
 
 - React/Vite render and bundle the frontend; Express handles the HTTP API.
 - Mongoose connects to MongoDB.
 - Zod validates request payloads and backup records.
-- ExcelJS reads and writes `.xlsx` workbooks; Multer holds uploads in memory, subject to `SERVER_UPLOAD_MAX_MB`.
+- ExcelJS reads and writes the internal `.xlsx` workbook; backup downloads are encrypted server-side into `.yfb` files using AES-256-GCM. Multer holds uploads in memory, subject to `SERVER_UPLOAD_MAX_MB`.
+- Backup encryption uses one random 256-bit data key per portfolio owner. MongoDB stores only that key wrapped with `SERVER_BACKUP_MASTER_KEY` in the `backupEncryptionKeys` collection. The master key is never sent to the browser or stored in MongoDB.
 - Google Identity Services supplies sign-in credentials and browser OAuth tokens. The API checks sign-in ID tokens with Google's tokeninfo endpoint. The browser uses the Google Drive API only when the user chooses Drive backup.
 - Helmet, CORS, and express-rate-limit provide HTTP security headers, origin policy, and route-class limits.
 
@@ -83,6 +85,7 @@ Create a `.env` file in the repository root; there is currently no checked-in `.
 - `SERVER_MONGO_URI` to the development database.
 - `SERVER_GOOGLE_CLIENT_ID` to the Google web client ID.
 - `SERVER_SESSION_SECRET` to a long, private random value.
+- `SERVER_BACKUP_MASTER_KEY` to a base64-encoded random 32-byte key (generate with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`).
 - `SERVER_ALLOWED_ORIGINS=http://localhost:5173`.
 - `VITE_GOOGLE_CLIENT_ID` to the same public Google web client ID.
 
@@ -106,13 +109,14 @@ There is currently no checked-in `.env.example` template; use the variable table
 | `SERVER_MONGO_URI` | Required MongoDB connection string. |
 | `SERVER_GOOGLE_CLIENT_ID` | Required Google ID-token audience. |
 | `SERVER_SESSION_SECRET` | Required secret used to hash session tokens. |
+| `SERVER_BACKUP_MASTER_KEY` | Required for encrypted backup export/restore; base64-encoded cryptographically random 32-byte master key. Keep it server-side only and never commit it. |
 | `SERVER_ALLOWED_ORIGINS` | Comma-separated browser origins; required in production. |
 | `SERVER_ADMIN_EMAILS` | Comma-separated emails assigned admin role at Google sign-in. |
 | `SERVER_COOKIE_SAME_SITE` | Cookie policy; defaults to `lax` (recognized effective values are `lax`, `strict`, and `none`). |
 | `SERVER_COOKIE_SECURE` | Cookie Secure flag; inferred from production if unset. `none` requires HTTPS/Secure in browsers. |
 | `SERVER_SESSION_COOKIE_NAME` | Session cookie name; defaults to `yieldflow_session`. |
 | `SERVER_SESSION_TTL_DAYS` | Session lifetime; defaults to 30 days. |
-| `SERVER_UPLOAD_MAX_MB` | In-memory upload limit; defaults to 5 MB. |
+| `SERVER_UPLOAD_MAX_MB` | Maximum parsed workbook payload; defaults to 5 MB. Multipart upload permits an additional 1 KB for the encrypted `.yfb` envelope header. |
 | `SERVER_BACKUP_PREVIEW_ROW_LIMIT` | Backup preview row limit; defaults to 8. |
 | `SERVER_CSRF_STRICT_ORIGIN` | Enforces Origin/Referer checks on writes; defaults to `true`. |
 | `SERVER_TRUST_PROXY` | Trust one proxy hop when `true`; set only when deployment topology requires it. |
@@ -157,6 +161,7 @@ There is currently no checked-in `.env.example` template; use the variable table
 | Browser reports a CORS/origin error | Add the exact frontend origin (scheme, host, and port) to `SERVER_ALLOWED_ORIGINS`; in production the API will not start with an empty list. |
 | Renewal/import/restore fails with transaction errors | Use a MongoDB topology that supports transactions; successful API startup alone does not establish that transactions are available. |
 | Workbook upload is rejected for size | Check `SERVER_UPLOAD_MAX_MB` and stay within the configured Multer limit. |
+| Encrypted backup export/restore reports a key configuration error | Set `SERVER_BACKUP_MASTER_KEY` on the backend as the base64 encoding of exactly 32 random bytes. Never put it in a `VITE_` variable. |
 | Detailed health returns 404 | Use an admin session or configure and supply `SERVER_HEALTH_DETAIL_TOKEN`; other callers intentionally see a hidden route. |
 | Google Drive backup is unavailable | Configure the public `VITE_GOOGLE_CLIENT_ID`, ensure the browser can load Google Identity Services, and complete the requested Drive authorization. Local download does not require Drive access. |
 
@@ -215,9 +220,18 @@ Maturity event cash uses the recorded `maturityAfterTax`. A closed investment wi
 
 Investment imports use an `.xlsx` workbook with the `Investments` sheet defined in `shared/investmentImport.js`. Required columns are `Holder`, `Bank or Issuer`, `Account or Certificate No`, `Instrument Type`, `Principal Amount`, `Investment Date`, `Maturity Date`, and `Status`. Dates and numeric values are normalized; dates must be valid and maturity cannot precede investment. Status must be Open or Closed; closed rows require amount received at maturity. Periodic payouts require an amount received each payout, and yearly-fixed mode requires an `MM-DD` interest payment date. Duplicate identities in the file or destination portfolio are rejected. Dry-run validation is the default. A confirmed import acquires the owner-scoped mutation guard, re-reads the destination portfolio, repeats duplicate-identity validation against that current snapshot, then creates investments and updates master data in one MongoDB transaction.
 
-Portfolio backups are ExcelJS workbooks defined by `shared/systemBackup.js`. Current version is 3; versions 1, 2 and 3 are accepted. The workbook sheets are `Metadata`, `Owners`, `Institutions`, `Branches`, `InstrumentTypes`, `Deposits`, and `Salary Savings`. `Record Data` JSON columns preserve investment/salary payloads. Versions 2 and 3 require the salary sheet; version 1 without it may preserve existing destination salary entries if their links still validate. Preview and restore validate cash references using the authenticated destination owner, not an owner ID trusted from backup records. Cash-integrity errors block restore; questionable legacy financial values can remain warnings for compatibility.
+Portfolio backups are ExcelJS workbooks defined by `shared/systemBackup.js`. Current version is 3; versions 1, 2 and 3 are accepted. The server encrypts each generated workbook with the portfolio owner's random AES-256-GCM data key and returns a `.yfb` encrypted backup envelope. The envelope carries a format version, source owner identifier, unique nonce, authentication tag, and ciphertext. The data key itself is wrapped with the server-only `SERVER_BACKUP_MASTER_KEY` and stored in MongoDB; it is created automatically on the owner's first encrypted backup. No user password or key entry is required. The workbook sheets are `Metadata`, `Owners`, `Institutions`, `Branches`, `InstrumentTypes`, `Deposits`, and `Salary Savings`. `Record Data` JSON columns preserve investment/salary payloads. Versions 2 and 3 require the salary sheet; version 1 without it may preserve existing destination salary entries if their links still validate. Preview and restore validate cash references using the authenticated destination owner, not an owner ID trusted from backup records. Cash-integrity errors block restore; questionable legacy financial values can remain warnings for compatibility.
 
-Restore replaces the destination owner's investments, salary savings and master data in a MongoDB transaction. It does not import users, sessions, shares, or audit history. If source portfolio identity does not match the destination (or is absent), restore requires explicit confirmation. The browser can download the workbook locally or, after user authorization, upload/update one managed Google Drive file. Drive credentials are not stored by the API.
+New `.yfb` backups are authenticated and decrypted by the backend before the normal workbook parsing and validation flow. Tampering, wrong keys, unsupported envelope versions, and non-admin cross-owner encrypted restore attempts are rejected. Existing plaintext `.xlsx` backups remain supported for backward compatibility; all newly exported backups are encrypted. Restore replaces the destination owner's investments, salary savings and master data in a MongoDB transaction. It does not import users, sessions, shares, or audit history. If source portfolio identity does not match the destination (or is absent), restore requires explicit confirmation. The browser can download the workbook locally or, after user authorization, upload/update one managed Google Drive file. Drive credentials are not stored by the API. The browser uploads the encrypted `.yfb` bytes to Google Drive; it does not upload a plaintext workbook.
+
+### Backup encryption operational notes and future enhancements
+
+- Configure `SERVER_BACKUP_MASTER_KEY` as a Render secret/environment variable for the backend service. Generate it once as 32 cryptographically random bytes encoded in base64. The backend validates its length and encoding when an encrypted backup operation runs.
+- Keep a separately secured offline copy of the master key. If the Render secret and every secure copy are lost, wrapped user keys cannot be recovered and encrypted backups become permanently unreadable. If the master key is exposed, an attacker with the MongoDB key records can unwrap users' data keys.
+- Do not put this value in any `VITE_` variable, frontend bundle, source control, MongoDB, logs, or client-visible API response.
+- Master-key rotation, key version migration, and automated rewrapping are deliberately out of scope for this release. The stored per-user key record has a format version so a future rotation/migration feature can be added without changing the backup user experience.
+- Future enhancements may include managed KMS integration, master-key rotation and rewrapping, and a recovery strategy for catastrophic key loss. None of these workflows is implemented now.
+
 
 ## 6. Financial and business logic
 
