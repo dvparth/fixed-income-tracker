@@ -11,14 +11,21 @@ const ownerSummary = {
 
 const createHarness = ({ owner, summary = ownerSummary } = {}) => {
   const routes = {}
+  const observations = {}
   const app = {
     get(path, ...handlers) { routes[`GET ${path}`] = handlers.at(-1) },
     post(path, ...handlers) { routes[`POST ${path}`] = handlers.at(-1) },
   }
   const dependencies = {
-    Deposit: { find: () => ({ lean: async () => [{ id: 'investment-1' }] }) },
+    Deposit: { find: (query) => {
+      observations.depositQuery = query
+      return { lean: async () => [{ id: 'closed-investment', status: 'Closed' }] }
+    } },
     buildTaxEstimationInvestmentInput: (deposit) => deposit,
-    generateOwnerWiseFYTaxSummary: () => ({ ownerWiseSummary: summary ? [summary] : [] }),
+    generateOwnerWiseFYTaxSummary: (investments) => {
+      observations.investments = investments
+      return { ownerWiseSummary: summary ? [summary] : [] }
+    },
     getMasterData: async () => ({ owners: owner ? [owner] : [] }),
     normalizeDepositDoc: (deposit) => deposit,
     parseFinancialYearLabel: () => ({ label: '2026-27' }),
@@ -52,7 +59,7 @@ const createHarness = ({ owner, summary = ownerSummary } = {}) => {
     return response
   }
 
-  return { invoke, routes }
+  return { invoke, routes, observations }
 }
 
 const withFetch = async (implementation, run) => {
@@ -79,6 +86,23 @@ test('tax-estimation route builds a summary from owner-scoped deposits and maste
   }, response)
 
   assert.deepEqual(response.body, { ownerWiseSummary: [ownerSummary] })
+})
+
+
+test('FY tax summary query excludes deleted investments but retains closed investments', async () => {
+  const harness = createHarness({ owner: { name: 'Mummy' } })
+  const response = { body: undefined, json(body) { this.body = body } }
+
+  await harness.routes['GET /api/tax-estimation']({
+    query: { fy: '2026-27' },
+    portfolioContext: { ownerUserId: 'portfolio-1', isOwner: true },
+  }, response)
+
+  assert.deepEqual(harness.observations.depositQuery, {
+    ownerUserId: 'portfolio-1',
+    isDeleted: { $ne: true },
+  })
+  assert.equal(harness.observations.investments[0].status, 'Closed')
 })
 
 test('tax calculation rejects an owner with an incomplete master profile', async () => {
