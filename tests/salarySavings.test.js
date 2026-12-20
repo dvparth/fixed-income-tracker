@@ -1504,9 +1504,11 @@ test('renewal atomically carries selected amounts from multiple salary months an
     endSession: async () => {},
   })
   Deposit.findOne = (query) => ({
+    session() { return this },
     lean: async () => query.id === parent.id && query.ownerUserId === ownerUserId ? parentState : null,
   })
   Deposit.find = (query = {}) => ({
+    session() { return this },
     lean: async () => [parentState, ...testInvestments.filter((item) => item.id !== parent.id)]
       .filter((investment) => !query.id?.$in || query.id.$in.includes(investment.id)),
   })
@@ -1522,6 +1524,7 @@ test('renewal atomically carries selected amounts from multiple salary months an
     return [{ toObject: () => payload }]
   }
   SalarySaving.find = (query = {}) => ({
+    session() { return this },
     sort() { return this },
     lean: async () => storedSalarySavings.filter((saving) => !query.ownerUserId || saving.ownerUserId === query.ownerUserId),
   })
