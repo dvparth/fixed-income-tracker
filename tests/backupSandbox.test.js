@@ -188,6 +188,9 @@ const buildCashBackup = (deposits) => buildBackupWorkbookBuffer({
       name: 'Sandbox Owner',
       aliases: [],
       ownerType: 'Individual',
+      isHuf: false,
+      age: null,
+      residentialStatus: '',
       taxSlabRate: 20,
     }],
     institutions: [{
@@ -210,6 +213,9 @@ test('sandbox exports, previews, replaces, and verifies a synthetic portfolio wi
       name: 'Sandbox Owner',
       aliases: [],
       ownerType: 'Individual',
+      isHuf: false,
+      age: null,
+      residentialStatus: '',
       taxSlabRate: 20,
     }],
     institutions: [{

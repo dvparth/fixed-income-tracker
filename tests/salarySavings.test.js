@@ -5,6 +5,7 @@ import test from 'node:test'
 import mongoose from 'mongoose'
 import request from 'supertest'
 import ExcelJS from 'exceljs'
+import { createWorkbookServices } from '../server/services/workbooks.js'
 import {
   createRenewedInvestmentAllocation,
   deriveMaturitySalaryAllocations,
@@ -201,14 +202,18 @@ test('investment import parser reads xlsx rows and preserves date and numeric ce
 
 test('ExcelJS streaming reader and writer remain compatible with patched archive dependencies', async () => {
   const output = new PassThrough()
-  output.resume()
+  const workbookChunksPromise = (async () => {
+    const chunks = []
+    for await (const chunk of output) chunks.push(chunk)
+    return Buffer.concat(chunks)
+  })()
   const writer = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: output })
   writer.addWorksheet('Compatibility').addRow(['stream round trip']).commit()
   await writer.commit()
 
-  const standardWorkbook = new ExcelJS.Workbook()
-  standardWorkbook.addWorksheet('Compatibility').addRow(['stream round trip'])
-  const workbookBuffer = Buffer.from(await standardWorkbook.xlsx.writeBuffer())
+  const workbookBuffer = await workbookChunksPromise
+  assert.ok(workbookBuffer.length > 0, 'streaming writer should produce an XLSX archive')
+
   const reader = new ExcelJS.stream.xlsx.WorkbookReader(Readable.from([workbookBuffer]))
   const importedValues = []
   for await (const worksheet of reader) {
@@ -1499,9 +1504,11 @@ test('renewal atomically carries selected amounts from multiple salary months an
     endSession: async () => {},
   })
   Deposit.findOne = (query) => ({
+    session() { return this },
     lean: async () => query.id === parent.id && query.ownerUserId === ownerUserId ? parentState : null,
   })
   Deposit.find = (query = {}) => ({
+    session() { return this },
     lean: async () => [parentState, ...testInvestments.filter((item) => item.id !== parent.id)]
       .filter((investment) => !query.id?.$in || query.id.$in.includes(investment.id)),
   })
@@ -1517,6 +1524,7 @@ test('renewal atomically carries selected amounts from multiple salary months an
     return [{ toObject: () => payload }]
   }
   SalarySaving.find = (query = {}) => ({
+    session() { return this },
     sort() { return this },
     lean: async () => storedSalarySavings.filter((saving) => !query.ownerUserId || saving.ownerUserId === query.ownerUserId),
   })
@@ -1725,4 +1733,71 @@ test('linked investments cannot be archived or permanently deleted', async () =>
     .set('Origin', 'https://app.example.test')
     .expect(409)
   currentUserRole = 'user'
+})
+
+test('unexpected salary persistence failures use the common 500 error handler', async (t) => {
+  const originals = {
+    create: SalarySaving.create,
+    findOne: SalarySaving.findOne,
+    findOneAndUpdate: SalarySaving.findOneAndUpdate,
+  }
+
+  try {
+    await t.test('create failure', async () => {
+      SalarySaving.create = async () => { throw new Error('database connection details must not leak') }
+      const response = await authenticatedRequest('post', `/api/salary-savings?ownerUserId=${ownerUserId}`)
+        .set('Origin', 'https://app.example.test')
+        .send({ salaryMonth: '2026-08', amount: 1000 })
+        .expect(500)
+      assert.equal(response.body.message, 'Unexpected server error')
+      assert.ok(response.body.requestId)
+      assert.doesNotMatch(JSON.stringify(response.body), /database connection details/)
+    })
+
+    await t.test('update failure', async () => {
+      SalarySaving.findOne = () => ({
+        lean: async () => ({
+          id: 'salary-update-failure',
+          ownerUserId,
+          salaryMonth: '2026-07',
+          amount: 1000,
+          unavailable: [],
+          investmentAllocations: [],
+        }),
+      })
+      SalarySaving.findOneAndUpdate = () => {
+        throw new Error('database connection details must not leak')
+      }
+      const response = await authenticatedRequest('put', `/api/salary-savings/salary-update-failure?ownerUserId=${ownerUserId}`)
+        .set('Origin', 'https://app.example.test')
+        .send({ salaryMonth: '2026-07', amount: 1000 })
+        .expect(500)
+      assert.equal(response.body.message, 'Unexpected server error')
+      assert.ok(response.body.requestId)
+      assert.doesNotMatch(JSON.stringify(response.body), /database connection details/)
+    })
+  } finally {
+    SalarySaving.create = originals.create
+    SalarySaving.findOne = originals.findOne
+    SalarySaving.findOneAndUpdate = originals.findOneAndUpdate
+  }
+})
+
+test('workbook parser honours configured upload limits consistently', () => {
+  const makeZipLikeBuffer = (size) => {
+    const buffer = Buffer.alloc(size)
+    buffer.writeUInt32LE(0x04034b50, 0)
+    buffer.writeUInt32LE(0x06054b50, size - 22)
+    return buffer
+  }
+  const configuredLimit = 6 * 1024 * 1024
+  const services = createWorkbookServices({ UPLOAD_MAX_BYTES: configuredLimit })
+  const overDefaultButWithinConfiguredLimit = makeZipLikeBuffer(5 * 1024 * 1024 + 1)
+
+  assert.doesNotThrow(() => services.validateWorkbookBuffer(overDefaultButWithinConfiguredLimit))
+  assert.throws(
+    () => createWorkbookServices({ UPLOAD_MAX_BYTES: 5 * 1024 * 1024 })
+      .validateWorkbookBuffer(overDefaultButWithinConfiguredLimit),
+    /configured upload limit/,
+  )
 })

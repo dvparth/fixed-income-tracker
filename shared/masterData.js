@@ -5,9 +5,14 @@ export const OWNER_TYPE_OPTIONS = [
   'Spouse',
   'Parent',
   'Child',
-  'HUF',
   'Joint',
   'Other',
+]
+
+export const RESIDENTIAL_STATUS_OPTIONS = [
+  { value: 'resident', label: 'Resident' },
+  { value: 'rnor', label: 'Resident but Not Ordinarily Resident' },
+  { value: 'non-resident', label: 'Non-Resident' },
 ]
 
 const createMasterId = (value) =>
@@ -63,6 +68,9 @@ const normalizeOwners = (owners = []) =>
                 name,
                 aliases: [],
                 ownerType: 'Individual',
+                isHuf: false,
+                age: null,
+                residentialStatus: '',
                 taxSlabRate: 0,
               }
             : null
@@ -79,6 +87,13 @@ const normalizeOwners = (owners = []) =>
           ownerType: OWNER_TYPE_OPTIONS.includes(String(owner.ownerType || '').trim())
             ? String(owner.ownerType || '').trim()
             : 'Individual',
+          isHuf: owner.isHuf === true || (owner.isHuf === undefined && String(owner.ownerType || '').trim().toLowerCase() === 'huf'),
+          age: (owner.isHuf === true || (owner.isHuf === undefined && String(owner.ownerType || '').trim().toLowerCase() === 'huf')) || owner.age === '' || owner.age === null || owner.age === undefined || !Number.isInteger(Number(owner.age)) || Number(owner.age) < 0 || Number(owner.age) > 120
+            ? null
+            : Number(owner.age),
+          residentialStatus: RESIDENTIAL_STATUS_OPTIONS.some((status) => status.value === String(owner.residentialStatus || '').trim())
+            ? String(owner.residentialStatus).trim()
+            : '',
           taxSlabRate: Number.isFinite(Number(owner.taxSlabRate))
             ? Number(owner.taxSlabRate)
             : 0,

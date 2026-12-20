@@ -96,7 +96,8 @@ const buildOwnerProfileLookup = (ownerProfiles = []) =>
     const profile = {
       ownerId: String(ownerProfile.id || ownerProfile.ownerId || ownerProfile.name || '').trim(),
       ownerName: String(ownerProfile.name || ownerProfile.ownerName || '').trim(),
-      ownerType: String(ownerProfile.ownerType || 'Individual').trim() || 'Individual',
+      ownerType: ownerProfile.isHuf === true ? 'HUF' : (String(ownerProfile.ownerType || 'Individual').trim() || 'Individual'),
+      isHuf: ownerProfile.isHuf === true,
       ownerTaxSlab: Number.isFinite(Number(ownerProfile.taxSlabRate))
         ? Number(ownerProfile.taxSlabRate)
         : Number.isFinite(Number(ownerProfile.ownerTaxSlab))
@@ -130,7 +131,7 @@ const resolveOwnerProfile = (investment, ownerProfileLookup) => {
       matchedProfile?.ownerId || investment.ownerId || normalizeText(ownerName) || ownerName || 'unknown-owner',
     ),
     ownerName: matchedProfile?.ownerName || ownerName || 'Unknown owner',
-    ownerType: matchedProfile?.ownerType || String(investment.ownerType || 'Individual'),
+    ownerType: matchedProfile?.isHuf === true ? 'HUF' : (matchedProfile?.ownerType || String(investment.ownerType || 'Individual')),
     ownerTaxSlab: matchedProfile?.ownerTaxSlab ?? Number(investment.ownerTaxSlab || 0),
     hasConfiguredTaxProfile: Boolean(matchedProfile),
   }

@@ -33,6 +33,9 @@ import { registerBackupRoutes } from './routes/backup.js'
 import { registerInvestmentImportRoutes } from './routes/investmentImport.js'
 import { registerInvestmentRoutes } from './routes/investments.js'
 import { registerPortfolioRoutes } from './routes/portfolio.js'
+import { registerMasterDataRoutes } from './routes/masterData.js'
+import { registerSalarySavingRoutes } from './routes/salarySavings.js'
+import { registerTaxCalculationRoutes } from './routes/taxCalculation.js'
 import { registerSharingRoutes } from './routes/sharing.js'
 import { registerSystemRoutes } from './routes/system.js'
 import { createCoreServices } from './services/core.js'
@@ -309,6 +312,7 @@ const workbookServices = createWorkbookServices({
   ExcelJS,
   INVESTMENT_IMPORT_SHEET_NAME,
   SUPPORTED_BACKUP_WORKBOOK_VERSIONS,
+  UPLOAD_MAX_BYTES,
   canonicalizeDepositAgainstMasterData: coreServices.canonicalizeDepositAgainstMasterData,
   createMasterId: coreServices.createMasterId,
   depositWriteBodySchemaBase: coreServices.depositWriteBodySchemaBase,
@@ -358,6 +362,12 @@ registerSharingRoutes(app, routeDependencies)
 registerInvestmentImportRoutes(app, routeDependencies)
 
 registerPortfolioRoutes(app, routeDependencies)
+
+registerSalarySavingRoutes(app, routeDependencies)
+
+registerMasterDataRoutes(app, routeDependencies)
+
+registerTaxCalculationRoutes(app, routeDependencies)
 
 registerInvestmentRoutes(app, routeDependencies)
 

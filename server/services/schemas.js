@@ -408,6 +408,9 @@ export const createRequestSchemas = ({ z }) => {
   
   const ownerMasterSchema = namedMasterItemSchema.extend({
       ownerType: z.string().trim().max(80).optional(),
+      isHuf: z.boolean().optional(),
+      age: z.number().int().min(0).max(120).nullable().optional(),
+      residentialStatus: z.enum(['resident', 'rnor', 'non-resident']).or(z.literal('')).optional(),
       taxSlabRate: z.number().min(0).max(100).optional(),
       aliases: z.array(z.string().trim().min(1).max(160)).optional(),
     }).strict()

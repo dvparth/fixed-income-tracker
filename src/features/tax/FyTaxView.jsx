@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { formatInterestRate } from '../deposits/depositModel.js'
 import IncomeTaxCalculator from './IncomeTaxCalculator.jsx'
+import { findOwnerMasterRecord } from '../../../shared/masterData.js'
 
 const getCalculationFrequencyFromAppliedRule = (appliedRule) => {
   const normalizedRule = String(appliedRule || '').trim().toUpperCase()
@@ -193,6 +194,7 @@ const toDomId = (value) => String(value || '').replace(/[^a-z0-9_-]+/gi, '-')
 
 export default function FyTaxView({
   summary,
+  masterData,
   selectedFinancialYear,
   isLoading,
   error,
@@ -384,6 +386,7 @@ export default function FyTaxView({
         <IncomeTaxCalculator
           key={`${selectedOwnerName}::${selectedFinancialYear}`}
           ownerName={selectedOwnerName}
+          ownerProfile={findOwnerMasterRecord(masterData, selectedOwnerName)}
           selectedFinancialYear={selectedFinancialYear}
         />
       ) : (

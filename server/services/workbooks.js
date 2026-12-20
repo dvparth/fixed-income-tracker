@@ -10,6 +10,7 @@ export const createWorkbookServices = (dependencies) => {
     ExcelJS,
     INVESTMENT_IMPORT_SHEET_NAME,
     SUPPORTED_BACKUP_WORKBOOK_VERSIONS,
+    UPLOAD_MAX_BYTES = 5 * 1024 * 1024,
     canonicalizeDepositAgainstMasterData,
     createMasterId,
     depositWriteBodySchemaBase,
@@ -66,8 +67,8 @@ export const createWorkbookServices = (dependencies) => {
     if (!Buffer.isBuffer(buffer) || buffer.length < 4) {
       throw new Error('The uploaded file is not a valid Excel workbook.')
     }
-    if (buffer.length > 5 * 1024 * 1024) {
-      throw new Error('The uploaded workbook is too large.')
+    if (buffer.length > UPLOAD_MAX_BYTES) {
+      throw new Error('The uploaded workbook exceeds the configured upload limit.')
     }
     const signature = buffer.subarray(0, 4).toString('hex').toLowerCase()
     if (!['504b0304', '504b0506', '504b0708'].includes(signature)) {
@@ -1538,6 +1539,7 @@ export const createWorkbookServices = (dependencies) => {
 
   return {
     getWorksheetRows,
+    validateWorkbookBuffer,
     parseImportWorkbook,
     mergeMasterDataForImport,
     toBackupDateStamp,

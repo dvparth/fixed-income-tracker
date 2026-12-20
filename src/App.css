@@ -4834,6 +4834,18 @@
   display: grid;
   gap: 14px;
 }
+.tax-api-profile-summary {
+  display: grid;
+  gap: 5px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-color, rgba(128, 128, 128, .2));
+  border-radius: 12px;
+  background: var(--surface, rgba(128, 128, 128, .035));
+}
+.tax-api-profile-summary small {
+  color: var(--muted, #737373);
+  font-size: 12px;
+}
 .tax-api-form-grid,
 .tax-api-regime-grid {
   display: grid;
