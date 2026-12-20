@@ -177,7 +177,8 @@ const HIGH_RISK_ACTIONS = new Set([
 const importUpload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: UPLOAD_MAX_BYTES,
+    // Allow the small authenticated header added to encrypted .yfb backups.
+    fileSize: UPLOAD_MAX_BYTES + 1024,
   },
 })
 const normalizedCookieSameSite =
