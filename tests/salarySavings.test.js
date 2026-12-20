@@ -5,6 +5,7 @@ import test from 'node:test'
 import mongoose from 'mongoose'
 import request from 'supertest'
 import ExcelJS from 'exceljs'
+import { createWorkbookServices } from '../server/services/workbooks.js'
 import {
   createRenewedInvestmentAllocation,
   deriveMaturitySalaryAllocations,
@@ -1775,4 +1776,23 @@ test('unexpected salary persistence failures use the common 500 error handler', 
   SalarySaving.create = originals.create
   SalarySaving.findOne = originals.findOne
   SalarySaving.findOneAndUpdate = originals.findOneAndUpdate
+})
+
+test('workbook parser honours configured upload limits consistently', () => {
+  const makeZipLikeBuffer = (size) => {
+    const buffer = Buffer.alloc(size)
+    buffer.writeUInt32LE(0x04034b50, 0)
+    buffer.writeUInt32LE(0x06054b50, size - 22)
+    return buffer
+  }
+  const configuredLimit = 6 * 1024 * 1024
+  const services = createWorkbookServices({ UPLOAD_MAX_BYTES: configuredLimit })
+  const overDefaultButWithinConfiguredLimit = makeZipLikeBuffer(5 * 1024 * 1024 + 1)
+
+  assert.doesNotThrow(() => services.validateWorkbookBuffer(overDefaultButWithinConfiguredLimit))
+  assert.throws(
+    () => createWorkbookServices({ UPLOAD_MAX_BYTES: 5 * 1024 * 1024 })
+      .validateWorkbookBuffer(overDefaultButWithinConfiguredLimit),
+    /configured upload limit/,
+  )
 })
