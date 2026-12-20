@@ -355,27 +355,7 @@ export const registerInvestmentRoutes = (app, dependencies) => {
       return
     }
 
-    let savedParent
-    let savedSuccessor
-    const runRenewal = async (session) => {
-      if (session) await lockPortfolioForMutation(ownerUserId, session)
-      const withSession = (query) => session ? query.session(session) : query
-
-      // Re-read every state-dependent input after acquiring the owner lock.
-      const currentParent = await withSession(Deposit.findOne(
-        buildUpdateQuery(parentInvestmentId, ownerUserId),
-      )).lean()
-      if (!currentParent) {
-        const missing = new Error('Investment not found.')
-        missing.statusCode = 404
-        throw missing
-      }
-      if (String(currentParent.status || '').toLowerCase() === 'closed') {
-        const conflict = new Error('A closed investment cannot be renewed again.')
-        conflict.statusCode = 409
-        throw conflict
-      }
-
+    const validateRenewalState = (currentParent, portfolioInvestments, savings) => {
       const transactionClosedInvestment = { ...closedInvestment }
       for (const field of ['parentInvestmentId', 'srNo']) {
         if (currentParent[field] === undefined || currentParent[field] === null) {
@@ -385,12 +365,9 @@ export const registerInvestmentRoutes = (app, dependencies) => {
         }
       }
 
-      const portfolioInvestments = (
-        await withSession(Deposit.find({ ownerUserId })).lean()
-      ).map(normalizeDepositDoc)
-      const savings = await withSession(SalarySaving.find({ ownerUserId })).lean()
-      const investmentById = new Map(portfolioInvestments.map((investment) => [investment.id, investment]))
-      const projectedRenewalPortfolio = portfolioInvestments.map((deposit) =>
+      const normalizedInvestments = portfolioInvestments.map(normalizeDepositDoc)
+      const investmentById = new Map(normalizedInvestments.map((investment) => [investment.id, investment]))
+      const projectedRenewalPortfolio = normalizedInvestments.map((deposit) =>
         String(deposit.id) === String(parentInvestmentId)
           ? { ...deposit, ...transactionClosedInvestment, ownerUserId, id: parentInvestmentId }
           : deposit,
@@ -401,14 +378,14 @@ export const registerInvestmentRoutes = (app, dependencies) => {
         id: successorInvestment.id,
         parentInvestmentId,
       })
-      const renewalCashValidation = validatePortfolioCashIntegrity({
+      const cashValidation = validatePortfolioCashIntegrity({
         deposits: projectedRenewalPortfolio,
         ownerUserId,
       })
-      if (!renewalCashValidation.valid) {
+      if (!cashValidation.valid) {
         const invalid = new Error('Cash allocation validation failed')
         invalid.statusCode = 400
-        invalid.issues = renewalCashValidation.issues
+        invalid.issues = cashValidation.issues
         throw invalid
       }
 
@@ -450,6 +427,70 @@ export const registerInvestmentRoutes = (app, dependencies) => {
           throw invalid
         }
       }
+      return { linkedBySavingId, transactionClosedInvestment }
+    }
+
+    // Fast preflight preserves immediate business-rule feedback. The exact same
+    // checks are repeated against fresh reads after the transaction lock is held.
+    try {
+      const preflightParent = await Deposit.findOne(
+        buildUpdateQuery(parentInvestmentId, ownerUserId),
+      ).lean()
+      if (!preflightParent) {
+        const missing = new Error('Investment not found.')
+        missing.statusCode = 404
+        throw missing
+      }
+      if (String(preflightParent.status || '').toLowerCase() === 'closed') {
+        const conflict = new Error('A closed investment cannot be renewed again.')
+        conflict.statusCode = 409
+        throw conflict
+      }
+      const [preflightInvestments, preflightSavings] = await Promise.all([
+        Deposit.find({ ownerUserId }).lean(),
+        SalarySaving.find({ ownerUserId }).lean(),
+      ])
+      validateRenewalState(preflightParent, preflightInvestments, preflightSavings)
+    } catch (error) {
+      if ([400, 404, 409].includes(error?.statusCode)) {
+        response.status(error.statusCode).json({
+          message: error.message,
+          requestId: request.requestId,
+          ...(error.issues ? { issues: error.issues } : {}),
+        })
+        return
+      }
+      throw error
+    }
+
+    let savedParent
+    let savedSuccessor
+    const runRenewal = async (session) => {
+      if (session) await lockPortfolioForMutation(ownerUserId, session)
+      const withSession = (query) => session ? query.session(session) : query
+
+      // Re-read every state-dependent input after acquiring the owner lock.
+      const currentParent = await withSession(Deposit.findOne(
+        buildUpdateQuery(parentInvestmentId, ownerUserId),
+      )).lean()
+      if (!currentParent) {
+        const missing = new Error('Investment not found.')
+        missing.statusCode = 404
+        throw missing
+      }
+      if (String(currentParent.status || '').toLowerCase() === 'closed') {
+        const conflict = new Error('A closed investment cannot be renewed again.')
+        conflict.statusCode = 409
+        throw conflict
+      }
+
+      const portfolioInvestments = await withSession(Deposit.find({ ownerUserId })).lean()
+      const savings = await withSession(SalarySaving.find({ ownerUserId })).lean()
+      const { linkedBySavingId, transactionClosedInvestment } = validateRenewalState(
+        currentParent,
+        portfolioInvestments,
+        savings,
+      )
 
       const saved = await Deposit.findOneAndUpdate(
         {
@@ -533,17 +574,11 @@ export const registerInvestmentRoutes = (app, dependencies) => {
     }
 
     try {
-      if (mongoose.connection.readyState === 1) {
-        const session = await mongoose.startSession()
-        try {
-          await session.withTransaction(() => runRenewal(session))
-        } finally {
-          await session.endSession()
-        }
-      } else {
-        // Test/degraded fallback: state is revalidated, but no cross-request
-        // serialization guarantee exists without a transaction-capable MongoDB.
-        await runRenewal(null)
+      const session = await mongoose.startSession()
+      try {
+        await session.withTransaction(() => runRenewal(session))
+      } finally {
+        await session.endSession()
       }
     } catch (error) {
       if ([400, 404, 409].includes(error?.statusCode)) {
